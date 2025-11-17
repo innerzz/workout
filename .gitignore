@@ -1,0 +1,55 @@
+# 依赖
+node_modules/
+*/node_modules/
+
+# 环境变量
+.env
+.env.local
+.env.*.local
+*/.env
+
+# 日志
+*.log
+npm-debug.log*
+logs/
+
+# IDE
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+.DS_Store
+
+# 构建输出
+dist/
+build/
+*/dist/
+*/build/
+
+# 临时文件
+tmp/
+temp/
+*.tmp
+
+# 上传文件
+uploads/
+*/uploads/
+
+# Docker volumes
+postgres_data/
+redis_data/
+
+# 证书
+*.pem
+*.key
+*.cert
+certs/
+
+# 缓存
+.cache/
+.eslintcache
+
+# 测试
+coverage/
+.nyc_output/

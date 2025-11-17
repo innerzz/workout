@@ -1,0 +1,263 @@
+openapi: 3.0.3
+info:
+  title: M2 UGC API Contract V3
+  version: 1.0.0-m2-v3
+  description: M2 UGC 契约 V3，采纳评审结论的性能与安全修正。
+servers:
+  - url: http://localhost:3000
+    description: 本地开发环境
+tags:
+  - name: M2-UGC
+    description: 用户生成内容（UGC）Feed 流与举报、上传签名
+paths:
+  /api/v1/feed/nearby:
+    get:
+      tags:
+        - M2-UGC
+      summary: 附近的内容 Feed
+      description: 基于经纬度与半径的附近内容流，返回扁平化的 FeedCard 列表。
+      parameters:
+        - name: lat
+          in: query
+          required: true
+          schema:
+            type: number
+            minimum: -90
+            maximum: 90
+        - name: lng
+          in: query
+          required: true
+          schema:
+            type: number
+            minimum: -180
+            maximum: 180
+        - name: radius
+          in: query
+          required: false
+          schema:
+            type: number
+            minimum: 0.1
+            maximum: 50
+            default: 5
+        - name: page
+          in: query
+          required: false
+          schema:
+            type: integer
+            minimum: 1
+            default: 1
+        - name: limit
+          in: query
+          required: false
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 50
+            default: 20
+        - name: sort
+          in: query
+          required: false
+          description: 单字段排序（限制为距离维度）。
+          schema:
+            type: string
+            enum: [distance:asc, distance:desc]
+            default: distance:asc
+      responses:
+        '200':
+          description: 成功返回附近 Feed 列表
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/SuccessResponse'
+                  - type: object
+                    properties:
+                      data:
+                        type: object
+                        required: [items, total, page, limit]
+                        properties:
+                          items:
+                            type: array
+                            items:
+                              $ref: '#/components/schemas/FeedCard'
+                          total:
+                            type: integer
+                          page:
+                            type: integer
+                          limit:
+                            type: integer
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+  /api/v1/files/sign:
+    post:
+      tags:
+        - M2-UGC
+      summary: 获取上传签名
+      description: 请求上传文件的临时签名，需在请求体中提供文件名与大小限制。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/FilesSignRequest'
+      responses:
+        '200':
+          description: 返回上传签名信息
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SuccessResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+  /api/v1/reports:
+    post:
+      tags:
+        - M2-UGC
+      summary: 创建举报
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ReportCreateDto'
+      responses:
+        '201':
+          description: 举报创建成功
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SuccessResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+components:
+  responses:
+    Unauthorized:
+      description: 未授权
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+    BadRequest:
+      description: 请求参数错误
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+  schemas:
+    SuccessResponse:
+      type: object
+      properties:
+        code:
+          type: integer
+          example: 200
+        message:
+          type: string
+          example: success
+        data:
+          nullable: true
+        timestamp:
+          type: string
+          format: date-time
+    ErrorResponse:
+      type: object
+      properties:
+        code:
+          type: integer
+        errorCode:
+          type: string
+        message:
+          type: string
+        error:
+          type: string
+        path:
+          type: string
+        method:
+          type: string
+        requestId:
+          type: string
+        timestamp:
+          type: string
+          format: date-time
+    FeedCard:
+      type: object
+      required:
+        - id
+        - authorName
+        - title
+        - mediaUrl
+        - createdAt
+      properties:
+        id:
+          type: string
+          format: uuid
+        authorName:
+          type: string
+        avatarUrl:
+          type: string
+          format: uri
+          nullable: true
+        title:
+          type: string
+        contentPreview:
+          type: string
+          nullable: true
+        mediaUrl:
+          type: string
+          format: uri
+        blurHash:
+          type: string
+          nullable: true
+        aspectRatio:
+          type: number
+          nullable: true
+        dominantColor:
+          type: string
+          nullable: true
+        likeCount:
+          type: integer
+          nullable: true
+        commentCount:
+          type: integer
+          nullable: true
+        createdAt:
+          type: string
+          format: date-time
+        distance:
+          type: number
+          nullable: true
+        score:
+          type: number
+          nullable: true
+    FilesSignRequest:
+      type: object
+      required: [filename, size]
+      properties:
+        filename:
+          type: string
+        size:
+          type: integer
+          minimum: 1
+          maximum: 524288000
+        mimetype:
+          type: string
+          nullable: true
+    ReportCreateDto:
+      type: object
+      required: [targetId, targetType, reason]
+      properties:
+        targetId:
+          type: string
+        targetType:
+          type: string
+          enum: [post, comment, user]
+        reason:
+          type: string
+        details:
+          type: string
+          nullable: true

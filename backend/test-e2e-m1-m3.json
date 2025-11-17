@@ -1,0 +1,21 @@
+{
+  "testData": {
+    "userToken": "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiI1YjFlZmQ0OS1hNDZmLTQyMWMtOWE0Mi1jYTE1YzU0OThiNzIiLCJ1c2VySWQiOiI1YjFlZmQ0OS1hNDZmLTQyMWMtOWE0Mi1jYTE1YzU0OThiNzIiLCJwaG9uZSI6IjEzODAwMTM4MDAxIiwiZW1haWwiOm51bGwsInJvbGUiOiJ1c2VyIiwiaWF0IjoxNzYzMzk1MjU4LCJleHAiOjE3NjM0MDI0NTh9.GXjDkGHgcEUN4zYKQxiizaxqVpxo2-7vKXE8KaQU6l0",
+    "adminToken": "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiJjOTkyM2I2Ny1mZTYzLTRlYTgtYjk0My1mMjQwMzc1YzNiZjgiLCJ1c2VySWQiOiJjOTkyM2I2Ny1mZTYzLTRlYTgtYjk0My1mMjQwMzc1YzNiZjgiLCJwaG9uZSI6IjEzOTAwMTM5MDAxIiwiZW1haWwiOm51bGwsInJvbGUiOiJhZG1pbiIsImlhdCI6MTc2MzM5NjI1MCwiZXhwIjoxNzYzNDAzNDUwfQ.H7Hp_4V8lWbAKPQt1tLMoTFdxv8LdA7JcWiQ-Utp2-4",
+    "userId": "5b1efd49-a46f-421c-9a42-ca15c5498b72",
+    "adminId": "c9923b67-fe63-4ea8-b943-f240375c3bf8",
+    "coachData": {
+      "realName": "Zhang Wei E2E",
+      "bio": "Professional fitness trainer with 10 years experience in strength training and cardio conditioning. Specialized in personalized workout plans.",
+      "certifications": [
+        "https://oss.example.com/cert-e2e-1.jpg",
+        "https://oss.example.com/cert-e2e-2.jpg"
+      ]
+    },
+    "approvalData": {
+      "latitude": 39.9042,
+      "longitude": 116.4074,
+      "areaCode": "110101"
+    }
+  }
+}

@@ -1,0 +1,762 @@
+openapi: 3.0.3
+info:
+  title: M2 UGC and Feed API (V2)
+  version: 0.2.0
+  description: UGC publishing and feeds with UI/performance/spec fixes
+servers:
+  - url: /api/v1
+security:
+  - bearerAuth: []
+paths:
+  /files/sign:
+    post:
+      summary: Get upload signature
+      description: Request direct upload signature for image or video
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/FilesSignRequest'
+      responses:
+        '200':
+          description: Upload signature obtained
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/FilesSignResponse'
+        '400':
+          description: Bad request
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '401':
+          description: Unauthorized
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '403':
+          description: Forbidden
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+  /posts:
+    post:
+      summary: Create a new post
+      description: Publish text with media attachments and optional location
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PostCreateDto'
+      responses:
+        '201':
+          description: Post created
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Post'
+        '400':
+          description: Bad request
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '401':
+          description: Unauthorized
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '403':
+          description: Forbidden
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+  /posts/{id}:
+    get:
+      summary: Get post by id
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Post
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Post'
+        '404':
+          description: Not found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+    delete:
+      summary: Delete post by id
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '204':
+          description: Deleted
+        '404':
+          description: Not found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+  /posts/{id}/comments:
+    get:
+      summary: List comments
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: page
+          in: query
+          schema:
+            type: integer
+            minimum: 1
+            default: 1
+        - name: limit
+          in: query
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 100
+            default: 20
+        - name: sort
+          in: query
+          schema:
+            type: string
+          description: "Sort by time, example 'createdAt:desc'"
+      responses:
+        '200':
+          description: Comments
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  items:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/Comment'
+                  page:
+                    type: integer
+                  limit:
+                    type: integer
+                  total:
+                    type: integer
+        '404':
+          description: Post not found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+    post:
+      summary: Create comment
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CommentCreateDto'
+      responses:
+        '201':
+          description: Comment created
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Comment'
+        '404':
+          description: Post not found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+  /posts/{id}/comments/{commentId}:
+    delete:
+      summary: Delete comment
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: commentId
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '204':
+          description: Deleted
+        '404':
+          description: Not found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+  /posts/{id}/like:
+    post:
+      summary: Like post
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Liked
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  liked:
+                    type: boolean
+                  likesCount:
+                    type: integer
+        '404':
+          description: Post not found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+    delete:
+      summary: Unlike post
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Unliked
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  liked:
+                    type: boolean
+                  likesCount:
+                    type: integer
+        '404':
+          description: Post not found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+  /posts/{id}/report:
+    post:
+      summary: Report a post
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ReportCreateDto'
+      responses:
+        '201':
+          description: Report submitted
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status:
+                    type: string
+        '404':
+          description: Post not found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+  /feed/nearby:
+    get:
+      summary: Nearby feed
+      description: Return nearby posts sorted by distance then time
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: lat
+          in: query
+          required: true
+          schema:
+            type: number
+            format: float
+        - name: lng
+          in: query
+          required: true
+          schema:
+            type: number
+            format: float
+        - name: radius
+          in: query
+          required: false
+          schema:
+            type: number
+            format: float
+            default: 5
+          description: "Search radius in kilometers"
+        - name: page
+          in: query
+          schema:
+            type: integer
+            minimum: 1
+            default: 1
+        - name: limit
+          in: query
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 100
+            default: 20
+        - name: sort
+          in: query
+          schema:
+            type: string
+            default: distance:asc,createdAt:desc
+          description: "Multi-field sort string, e.g. 'distance:asc,createdAt:desc'"
+      responses:
+        '200':
+          description: Feed list
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/FeedResponse'
+        '400':
+          description: Bad request
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+  /feed/following:
+    get:
+      summary: Following feed
+      description: Posts from followed users sorted by time
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: page
+          in: query
+          schema:
+            type: integer
+            minimum: 1
+            default: 1
+        - name: limit
+          in: query
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 100
+            default: 20
+        - name: sort
+          in: query
+          schema:
+            type: string
+            default: createdAt:desc
+          description: "Sort by time, example 'createdAt:desc'"
+      responses:
+        '200':
+          description: Feed list
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/FeedResponse'
+  /feed/trending:
+    get:
+      summary: Trending feed
+      description: Posts ranked by score and time
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: page
+          in: query
+          schema:
+            type: integer
+            minimum: 1
+            default: 1
+        - name: limit
+          in: query
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 100
+            default: 20
+        - name: sort
+          in: query
+          schema:
+            type: string
+            default: score:desc,createdAt:desc
+          description: "Sort by score and time, example 'score:desc,createdAt:desc'"
+      responses:
+        '200':
+          description: Feed list
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/FeedResponse'
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+  schemas:
+    ErrorResponse:
+      type: object
+      required:
+        - code
+        - errorCode
+        - message
+        - path
+        - method
+        - requestId
+        - timestamp
+        - error
+      properties:
+        code:
+          type: integer
+        errorCode:
+          type: string
+          enum:
+            - UPLOAD_SIGNATURE_INVALID
+            - MEDIA_TYPE_NOT_SUPPORTED
+            - PAYLOAD_TOO_LARGE
+            - TRANSCODE_PENDING
+            - CONTENT_MODERATION_BLOCKED
+            - POST_NOT_FOUND
+            - COMMENT_NOT_FOUND
+            - RATE_LIMIT_EXCEEDED
+        message:
+          type: string
+        error:
+          type: string
+        path:
+          type: string
+        method:
+          type: string
+        requestId:
+          type: string
+        timestamp:
+          type: string
+          format: date-time
+        details:
+          type: object
+          additionalProperties: true
+    FilesSignRequest:
+      type: object
+      required:
+        - mediaType
+        - mimeType
+        - size
+        - sha256
+        - ext
+      properties:
+        mediaType:
+          type: string
+          enum: [image, video]
+        mimeType:
+          type: string
+        size:
+          type: integer
+          format: int64
+        sha256:
+          type: string
+          description: Hex SHA-256 of original file
+        ext:
+          type: string
+        strategy:
+          type: string
+          enum: [oss]
+          default: oss
+    FilesSignResponse:
+      type: object
+      required:
+        - uploadUrl
+        - objectKey
+        - expiresIn
+      properties:
+        uploadUrl:
+          type: string
+        headers:
+          type: object
+          additionalProperties:
+            type: string
+        objectKey:
+          type: string
+        expiresIn:
+          type: integer
+          description: Seconds until expiration
+    MediaUploadRef:
+      type: object
+      required:
+        - objectKey
+        - type
+      properties:
+        objectKey:
+          type: string
+        type:
+          type: string
+          enum: [image, video]
+        width:
+          type: integer
+        height:
+          type: integer
+        duration:
+          type: number
+          format: float
+        mimeType:
+          type: string
+        clientCompressed:
+          type: boolean
+          default: false
+    PostCreateDto:
+      type: object
+      properties:
+        text:
+          type: string
+          maxLength: 2000
+        attachments:
+          type: array
+          items:
+            $ref: '#/components/schemas/MediaUploadRef'
+        location:
+          $ref: '#/components/schemas/LocationDto'
+        visibility:
+          type: string
+          enum: [public, friends, private]
+        hashtags:
+          type: array
+          items:
+            type: string
+      description: Text plus media references and optional location
+    LocationDto:
+      type: object
+      properties:
+        lat:
+          type: number
+          format: float
+        lng:
+          type: number
+          format: float
+        address:
+          type: string
+        city:
+          type: string
+    AuthorSummary:
+      type: object
+      properties:
+        id:
+          type: string
+        displayName:
+          type: string
+        avatarUrl:
+          type: string
+        isCoach:
+          type: boolean
+    ModerationInfo:
+      type: object
+      properties:
+        status:
+          type: string
+          enum: [pending, approved, rejected]
+        reason:
+          type: string
+        sensitiveTerms:
+          type: array
+          items:
+            type: string
+    MediaVariant:
+      type: object
+      properties:
+        url:
+          type: string
+        width:
+          type: integer
+        height:
+          type: integer
+        bitrate:
+          type: integer
+        mimeType:
+          type: string
+        duration:
+          type: number
+          format: float
+        quality:
+          type: string
+    MediaAttachment:
+      type: object
+      required:
+        - type
+        - originalUrl
+      properties:
+        type:
+          type: string
+          enum: [image, video]
+        originalUrl:
+          type: string
+        coverUrl:
+          type: string
+        width:
+          type: integer
+        height:
+          type: integer
+        aspectRatio:
+          type: number
+          format: float
+        blurHash:
+          type: string
+        dominantColor:
+          type: string
+        duration:
+          type: number
+          format: float
+        variants:
+          type: array
+          items:
+            $ref: '#/components/schemas/MediaVariant'
+        compressed:
+          type: boolean
+          default: false
+    CommentCreateDto:
+      type: object
+      required:
+        - text
+      properties:
+        text:
+          type: string
+          maxLength: 1000
+    Comment:
+      type: object
+      properties:
+        commentId:
+          type: string
+        postId:
+          type: string
+        author:
+          $ref: '#/components/schemas/AuthorSummary'
+        text:
+          type: string
+        createdAt:
+          type: string
+          format: date-time
+    Post:
+      type: object
+      properties:
+        id:
+          type: string
+        author:
+          $ref: '#/components/schemas/AuthorSummary'
+        text:
+          type: string
+        media:
+          type: array
+          items:
+            $ref: '#/components/schemas/MediaAttachment'
+        location:
+          $ref: '#/components/schemas/LocationDto'
+        likesCount:
+          type: integer
+        commentsCount:
+          type: integer
+        liked:
+          type: boolean
+        status:
+          type: string
+          enum: [active, deleted, blocked]
+        moderation:
+          $ref: '#/components/schemas/ModerationInfo'
+        createdAt:
+          type: string
+          format: date-time
+        updatedAt:
+          type: string
+          format: date-time
+    FeedCard:
+      type: object
+      properties:
+        postId:
+          type: string
+        authorName:
+          type: string
+        authorAvatar:
+          type: string
+        coverUrl:
+          type: string
+        aspectRatio:
+          type: number
+          format: float
+        likeCount:
+          type: integer
+        isLiked:
+          type: boolean
+        distance:
+          type: number
+          format: float
+    FeedResponse:
+      type: object
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/FeedCard'
+        page:
+          type: integer
+        limit:
+          type: integer
+        total:
+          type: integer
+        hasMore:
+          type: boolean

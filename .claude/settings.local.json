@@ -1,0 +1,22 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(\"d:\\claude project\\workoutPlan\\backend\\src\\modules\\coach\\coach.service.ts\")",
+      "Bash(curl:*)",
+      "Bash(python -m json.tool:*)",
+      "Bash(netstat:*)",
+      "Bash(findstr:*)",
+      "Bash(taskkill:*)",
+      "Bash(tree:*)",
+      "Bash(python3:*)",
+      "Bash(TOKEN=\"eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiI5NDQ2ZWE4Yy1hYTFmLTQzZTUtYWY3MC0zZGE1YWJhY2Y5ZTgiLCJ1c2VySWQiOiI5NDQ2ZWE4Yy1hYTFmLTQzZTUtYWY3MC0zZGE1YWJhY2Y5ZTgiLCJwaG9uZSI6IjEzODAwMTM4MDAxIiwiZW1haWwiOm51bGwsInJvbGUiOiJjb2FjaCIsImlhdCI6MTc2MzQwOTY0OCwiZXhwIjoxNzYzNDE2ODQ4fQ._VZpzv0BRcEzM8CWJJnZHMWuW2mZyPFUuup-5HL_zgo\")",
+      "Bash(npm run start:dev)",
+      "Bash(timeout:*)",
+      "Bash(NUL:*)",
+      "Bash(npm run typeorm:*)",
+      "Bash(psql:*)"
+    ],
+    "deny": [],
+    "ask": []
+  }
+}

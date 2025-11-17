@@ -1,0 +1,2557 @@
+openapi: 3.0.3
+info:
+  title: 健身APP - Workout Plan API (P1 Contract v2)
+  description: |
+    健身社交与教练预约平台 - P1 核心业务模块API规范文档 (v2修订版)。
+
+    **版本**: P1 Contract v2 (基于 P0.5 地基)
+    **创建日期**: 2025-11-16
+    **修订日期**: 2025-11-16
+
+    ## 🔥 P1-v2 重大修订 (相对 P1-draft)
+
+    ### 问题一修复: 补充教练侧时间片管理模块
+    - ✅ 新增模块: **教练侧时间片管理** (/api/v1/coach/schedules)
+    - ✅ 教练可创建、查询、更新、删除时间片
+    - ✅ 修复了"用户无法预约不存在时间片"的业务闭环断裂问题
+
+    ### 问题二修复: GET /bookings 列表性能优化
+    - ✅ GET /api/v1/bookings 改为返回轻量化的 **BookingSummary**
+    - ✅ 移除重度嵌套的 BookingWithDetails (仅用于详情页)
+    - ✅ 避免灾难性的 N+1 查询,大幅提升列表性能
+
+    ### 问题三修复: 统一设计哲学
+    - ✅ 所有列表接口 (bookings, courses, schedules) 统一采用**"扁平化视图模型"**设计
+    - ✅ 与 GET /calendar/my-schedule 保持一致的轻量化理念
+
+    ### 问题四修复: 移除硬编码 expand
+    - ✅ 移除 CourseWithCoach,GET /courses/{id} 仅返回 Course
+    - ✅ 新增模块: **教练档案查询** (/api/v1/coach-profiles)
+    - ✅ 前端通过并发调用 GET /courses/{id} + GET /coach-profiles/{coachId} 实现组合
+
+    ### 问题五修复: 使用 PATCH 部分更新
+    - ✅ 移除 PUT /coach/courses/{courseId}
+    - ✅ 新增 PATCH /coach/courses/{courseId} (部分更新,UI 友好)
+
+    ## 📋 P1-v2 核心业务模块 (5大模块,19个接口)
+
+    ### 1. 教练侧课程管理 (/api/v1/coach/courses) - 6个接口
+    - 教练创建、编辑、发布、下架课程
+    - **权限**: BearerAuth + Role.COACH
+
+    ### 2. 教练侧时间片管理 (/api/v1/coach/schedules) - 4个接口 [NEW]
+    - 教练创建、查询、更新、删除课程时间片
+    - **权限**: BearerAuth + Role.COACH
+
+    ### 3. 用户侧课程浏览 (/api/v1/courses) - 2个接口
+    - 公开课程市场,支持地域/价格/难度筛选
+    - **权限**: 公开访问 (无需登录)
+
+    ### 4. 教练档案查询 (/api/v1/coach-profiles) - 2个接口 [NEW]
+    - 查询教练资料,支持前端并发调用
+    - **权限**: 公开访问
+
+    ### 5. 用户侧预约 (/api/v1/bookings) - 4个接口
+    - 用户预约课程,创建"待支付"订单
+    - **权限**: BearerAuth + Role.USER
+
+    ### 6. 通用日历 (/api/v1/calendar) - 1个接口
+    - 用户/教练查看个人课程表
+    - **权限**: BearerAuth (USER/COACH)
+
+    ## 🔥 P0.5 规范遵守声明
+
+    本契约 100% 遵守 P0.5 规范:
+
+    ### ✅ P0.5 地基
+    - 复用 P0.5 的 components/schemas (ErrorResponse, User, SuccessResponse)
+    - 复用 P0.5 的 securitySchemes (BearerAuth)
+
+    ### ✅ P0.5 路由
+    - 所有接口使用 /api/v1 前缀
+
+    ### ✅ P0.5 错误
+    - 所有 4xx 响应包含 errorCode (机器可读) 和 requestId (追踪ID)
+
+    ### ✅ P0.5 数据
+    - 所有地理位置字段使用 areaCode (GB/T 2260 标准)
+    - 严禁使用已废弃的 city/province/country
+
+    ### ✅ P0.5 规范
+    - 所有分页接口包含 page, limit, sort, count 参数
+
+    ## 认证说明
+    大部分接口需要JWT Bearer Token认证。获取token的方式参见 P0.5 契约:
+    1. 用户注册 (POST /api/v1/auth/register)
+    2. 用户登录 (POST /api/v1/auth/login)
+    3. 刷新令牌 (POST /api/v1/auth/refresh)
+
+    在请求头中携带token:
+    ```
+    Authorization: Bearer <your-jwt-token>
+    ```
+
+    ## 请求追踪
+    所有请求会自动分配 `X-Request-Id`,用于日志追踪和问题排查。
+
+  version: 1.0.0-v2
+  contact:
+    name: 开发团队
+    email: dev@workout.com
+  license:
+    name: MIT
+    url: https://opensource.org/licenses/MIT
+
+servers:
+  - url: http://localhost:3000
+    description: 本地开发环境
+  - url: https://api.workout.com
+    description: 生产环境
+
+tags:
+  - name: 教练课程管理
+    description: 教练侧课程CRUD、发布、下架等管理接口
+  - name: 教练时间片管理
+    description: 教练侧时间片(排期)CRUD管理接口
+  - name: 课程浏览
+    description: 用户侧公开课程市场、搜索、详情查看
+  - name: 教练档案
+    description: 教练资料查询接口 (支持前端并发调用)
+  - name: 预约管理
+    description: 用户预约课程、查看预约、取消预约
+  - name: 日历
+    description: 用户/教练查看个人课程表
+
+paths:
+  # ==================== 模块一: 教练侧课程管理 ====================
+  /api/v1/coach/courses:
+    post:
+      tags:
+        - 教练课程管理
+      summary: 创建新课程
+      description: |
+        教练创建新课程。课程创建后默认为"草稿"状态,需要通过 PATCH /coach/courses/{courseId}/status 接口发布。
+
+        **权限要求**: BearerAuth + Role.COACH
+      operationId: createCourse
+      security:
+        - BearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateCourseDto'
+            examples:
+              线下健身课程:
+                value:
+                  title: "私人健身训练 - 减脂塑形"
+                  description: "专业私教一对一指导,针对性制定减脂塑形计划,包含有氧训练、力量训练和饮食建议。适合零基础学员,4周见效。"
+                  price: 299.00
+                  durationMinutes: 60
+                  maxStudents: 1
+                  level: "beginner"
+                  isOnline: false
+                  location: "北京市朝阳区某某健身房"
+                  areaCode: "110105"
+                  tags: ["减脂", "塑形", "私教", "一对一"]
+                  requirements: "无需基础,适合所有健身爱好者"
+                  objectives: "4周减重5-8kg,提升体能,养成健康生活习惯"
+      responses:
+        '201':
+          description: 课程创建成功
+          headers:
+            X-Request-Id:
+              schema:
+                type: string
+                format: uuid
+              description: 请求追踪ID
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/SuccessResponse'
+                  - type: object
+                    properties:
+                      data:
+                        $ref: '#/components/schemas/Course'
+              examples:
+                成功响应:
+                  value:
+                    code: 201
+                    message: "课程创建成功"
+                    data:
+                      id: "c7e8f9a0-1234-5678-90ab-cdef12345678"
+                      coachId: "a1b2c3d4-5678-90ab-cdef-1234567890ab"
+                      title: "私人健身训练 - 减脂塑形"
+                      description: "专业私教一对一指导,针对性制定减脂塑形计划..."
+                      price: 299.00
+                      durationMinutes: 60
+                      level: "beginner"
+                      maxStudents: 1
+                      enrolledCount: 0
+                      status: "draft"
+                      isOnline: false
+                      location: "北京市朝阳区某某健身房"
+                      areaCode: "110105"
+                      tags: ["减脂", "塑形", "私教", "一对一"]
+                      requirements: "无需基础,适合所有健身爱好者"
+                      objectives: "4周减重5-8kg,提升体能,养成健康生活习惯"
+                      createdAt: "2025-11-16T10:30:00.000Z"
+                      updatedAt: "2025-11-16T10:30:00.000Z"
+                    timestamp: "2025-11-16T10:30:00.000Z"
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+
+    get:
+      tags:
+        - 教练课程管理
+      summary: 获取我的课程列表
+      description: |
+        教练查询自己创建的所有课程。支持分页、筛选、排序。
+
+        **权限要求**: BearerAuth + Role.COACH
+      operationId: getMyCourses
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: page
+          in: query
+          description: 页码,从1开始
+          required: false
+          schema:
+            type: integer
+            minimum: 1
+            default: 1
+          example: 1
+        - name: limit
+          in: query
+          description: 每页数量
+          required: false
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 100
+            default: 10
+          example: 10
+        - name: sort
+          in: query
+          description: |
+            排序规则,格式: 字段名:排序方向
+            - createdAt:desc (创建时间倒序,默认)
+            - updatedAt:desc (更新时间倒序)
+            - price:asc (价格升序)
+            - price:desc (价格降序)
+          required: false
+          schema:
+            type: string
+            default: "createdAt:desc"
+          example: "createdAt:desc"
+        - name: count
+          in: query
+          description: 是否返回总数,用于前端分页组件
+          required: false
+          schema:
+            type: boolean
+            default: false
+          example: true
+        - name: status
+          in: query
+          description: 按课程状态筛选
+          required: false
+          schema:
+            type: string
+            enum: [draft, published, archived]
+          example: "published"
+        - name: keyword
+          in: query
+          description: 关键词搜索 (匹配课程标题和描述)
+          required: false
+          schema:
+            type: string
+          example: "减脂"
+      responses:
+        '200':
+          description: 成功返回课程列表
+          headers:
+            X-Request-Id:
+              schema:
+                type: string
+                format: uuid
+              description: 请求追踪ID
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/SuccessResponse'
+                  - type: object
+                    properties:
+                      data:
+                        type: object
+                        required:
+                          - items
+                          - page
+                          - limit
+                        properties:
+                          items:
+                            type: array
+                            items:
+                              $ref: '#/components/schemas/Course'
+                          page:
+                            type: integer
+                            example: 1
+                          limit:
+                            type: integer
+                            example: 10
+                          total:
+                            type: integer
+                            description: 仅当count=true时返回
+                            example: 42
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+
+  /api/v1/coach/courses/{courseId}:
+    get:
+      tags:
+        - 教练课程管理
+      summary: 获取课程详情
+      description: |
+        教练查看自己创建的课程详情。
+
+        **权限要求**: BearerAuth + Role.COACH + 课程所有权
+      operationId: getCourseById
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: courseId
+          in: path
+          description: 课程ID (UUID)
+          required: true
+          schema:
+            type: string
+            format: uuid
+          example: "c7e8f9a0-1234-5678-90ab-cdef12345678"
+      responses:
+        '200':
+          description: 成功返回课程详情
+          headers:
+            X-Request-Id:
+              schema:
+                type: string
+                format: uuid
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/SuccessResponse'
+                  - type: object
+                    properties:
+                      data:
+                        $ref: '#/components/schemas/Course'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          description: 课程不存在
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              examples:
+                课程不存在:
+                  value:
+                    code: 404
+                    errorCode: "COURSE_NOT_FOUND"
+                    message: "课程不存在"
+                    error: "Not Found"
+                    path: "/api/v1/coach/courses/c7e8f9a0-1234-5678-90ab-cdef12345678"
+                    method: "GET"
+                    timestamp: "2025-11-16T10:30:00.000Z"
+                    requestId: "550e8400-e29b-41d4-a716-446655440000"
+
+    patch:
+      tags:
+        - 教练课程管理
+      summary: 部分更新课程信息
+      description: |
+        教练部分更新课程信息 (PATCH语义,只需提交需要修改的字段)。
+
+        **P1-v2 修订**: 从 PUT 改为 PATCH,提升 UI 开发体验。
+
+        **权限要求**: BearerAuth + Role.COACH + 课程所有权
+      operationId: updateCourse
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: courseId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+          example: "c7e8f9a0-1234-5678-90ab-cdef12345678"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpdateCourseDto'
+            examples:
+              仅修改价格:
+                value:
+                  price: 199.00
+              修改多个字段:
+                value:
+                  price: 199.00
+                  title: "私人健身训练 - 减脂塑形 (特惠)"
+                  tags: ["减脂", "塑形", "私教", "特惠"]
+      responses:
+        '200':
+          description: 课程更新成功
+          headers:
+            X-Request-Id:
+              schema:
+                type: string
+                format: uuid
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/SuccessResponse'
+                  - type: object
+                    properties:
+                      data:
+                        $ref: '#/components/schemas/Course'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          description: 课程不存在
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              examples:
+                课程不存在:
+                  value:
+                    code: 404
+                    errorCode: "COURSE_NOT_FOUND"
+                    message: "课程不存在"
+                    error: "Not Found"
+                    path: "/api/v1/coach/courses/c7e8f9a0-1234-5678-90ab-cdef12345678"
+                    method: "PATCH"
+                    timestamp: "2025-11-16T10:30:00.000Z"
+                    requestId: "550e8400-e29b-41d4-a716-446655440001"
+
+    delete:
+      tags:
+        - 教练课程管理
+      summary: 删除课程
+      description: |
+        教练删除课程。
+
+        **限制**: 只能删除"草稿"状态的课程。已发布的课程不能删除,只能下架 (归档)。
+
+        **权限要求**: BearerAuth + Role.COACH + 课程所有权
+      operationId: deleteCourse
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: courseId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+          example: "c7e8f9a0-1234-5678-90ab-cdef12345678"
+      responses:
+        '200':
+          description: 课程删除成功
+          headers:
+            X-Request-Id:
+              schema:
+                type: string
+                format: uuid
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SuccessResponse'
+              examples:
+                成功响应:
+                  value:
+                    code: 200
+                    message: "课程删除成功"
+                    data: null
+                    timestamp: "2025-11-16T10:30:00.000Z"
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          description: 课程不存在
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              examples:
+                课程不存在:
+                  value:
+                    code: 404
+                    errorCode: "COURSE_NOT_FOUND"
+                    message: "课程不存在"
+                    error: "Not Found"
+                    path: "/api/v1/coach/courses/c7e8f9a0-1234-5678-90ab-cdef12345678"
+                    method: "DELETE"
+                    timestamp: "2025-11-16T10:30:00.000Z"
+                    requestId: "550e8400-e29b-41d4-a716-446655440002"
+        '409':
+          description: 冲突 - 课程状态不允许删除
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              examples:
+                课程已发布不能删除:
+                  value:
+                    code: 409
+                    errorCode: "COURSE_CANNOT_DELETE"
+                    message: "已发布的课程不能删除,请先下架"
+                    error: "Conflict"
+                    path: "/api/v1/coach/courses/c7e8f9a0-1234-5678-90ab-cdef12345678"
+                    method: "DELETE"
+                    timestamp: "2025-11-16T10:30:00.000Z"
+                    requestId: "550e8400-e29b-41d4-a716-446655440003"
+
+  /api/v1/coach/courses/{courseId}/status:
+    patch:
+      tags:
+        - 教练课程管理
+      summary: 上架/下架课程
+      description: |
+        教练更新课程状态 (发布、下架)。
+
+        **状态转换规则**:
+        - draft → published (上架)
+        - published → archived (下架)
+        - archived → published (重新上架)
+
+        **权限要求**: BearerAuth + Role.COACH + 课程所有权
+      operationId: updateCourseStatus
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: courseId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+          example: "c7e8f9a0-1234-5678-90ab-cdef12345678"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpdateCourseStatusDto'
+            examples:
+              发布课程:
+                value:
+                  status: "published"
+              下架课程:
+                value:
+                  status: "archived"
+      responses:
+        '200':
+          description: 课程状态更新成功
+          headers:
+            X-Request-Id:
+              schema:
+                type: string
+                format: uuid
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/SuccessResponse'
+                  - type: object
+                    properties:
+                      data:
+                        $ref: '#/components/schemas/Course'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          description: 课程不存在
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+
+  # ==================== 模块二: 教练侧时间片管理 [NEW] ====================
+  /api/v1/coach/schedules:
+    post:
+      tags:
+        - 教练时间片管理
+      summary: 创建课程时间片
+      description: |
+        教练为已发布的课程创建可预约的时间片。
+
+        **P1-v2 新增**: 修复"用户无法预约不存在时间片"的业务闭环断裂问题。
+
+        **业务规则**:
+        - 只能为"已发布"状态的课程创建时间片
+        - 时间片的 maxSlots 不能超过课程的 maxStudents
+        - 时间片不能与教练的其他时间片冲突
+
+        **权限要求**: BearerAuth + Role.COACH + 课程所有权
+      operationId: createSchedule
+      security:
+        - BearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateScheduleDto'
+            examples:
+              创建单次课程时间片:
+                value:
+                  courseId: "c7e8f9a0-1234-5678-90ab-cdef12345678"
+                  startTime: "2025-11-20T14:00:00.000Z"
+                  endTime: "2025-11-20T15:00:00.000Z"
+                  maxSlots: 1
+      responses:
+        '201':
+          description: 时间片创建成功
+          headers:
+            X-Request-Id:
+              schema:
+                type: string
+                format: uuid
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/SuccessResponse'
+                  - type: object
+                    properties:
+                      data:
+                        $ref: '#/components/schemas/Schedule'
+              examples:
+                成功响应:
+                  value:
+                    code: 201
+                    message: "时间片创建成功"
+                    data:
+                      id: "s1t2u3v4-5678-90ab-cdef-1234567890ab"
+                      courseId: "c7e8f9a0-1234-5678-90ab-cdef12345678"
+                      startTime: "2025-11-20T14:00:00.000Z"
+                      endTime: "2025-11-20T15:00:00.000Z"
+                      availableSlots: 1
+                      maxSlots: 1
+                      createdAt: "2025-11-16T10:30:00.000Z"
+                      updatedAt: "2025-11-16T10:30:00.000Z"
+                    timestamp: "2025-11-16T10:30:00.000Z"
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          description: 课程不存在
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              examples:
+                课程不存在:
+                  value:
+                    code: 404
+                    errorCode: "COURSE_NOT_FOUND"
+                    message: "课程不存在"
+                    error: "Not Found"
+                    path: "/api/v1/coach/schedules"
+                    method: "POST"
+                    timestamp: "2025-11-16T10:30:00.000Z"
+                    requestId: "550e8400-e29b-41d4-a716-446655440004"
+        '409':
+          description: 冲突 - 时间冲突或课程未发布
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              examples:
+                时间冲突:
+                  value:
+                    code: 409
+                    errorCode: "SCHEDULE_TIME_CONFLICT"
+                    message: "该时间段与您的其他课程冲突"
+                    error: "Conflict"
+                    path: "/api/v1/coach/schedules"
+                    method: "POST"
+                    timestamp: "2025-11-16T10:30:00.000Z"
+                    requestId: "550e8400-e29b-41d4-a716-446655440005"
+                课程未发布:
+                  value:
+                    code: 409
+                    errorCode: "COURSE_NOT_PUBLISHED"
+                    message: "只能为已发布的课程创建时间片"
+                    error: "Conflict"
+                    path: "/api/v1/coach/schedules"
+                    method: "POST"
+                    timestamp: "2025-11-16T10:30:00.000Z"
+                    requestId: "550e8400-e29b-41d4-a716-446655440006"
+
+    get:
+      tags:
+        - 教练时间片管理
+      summary: 获取我的课程时间片列表
+      description: |
+        教练查询自己创建的所有时间片。支持按课程筛选、时间范围筛选。
+
+        **权限要求**: BearerAuth + Role.COACH
+      operationId: getMySchedules
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: page
+          in: query
+          schema:
+            type: integer
+            minimum: 1
+            default: 1
+        - name: limit
+          in: query
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 100
+            default: 20
+        - name: sort
+          in: query
+          description: |
+            排序规则:
+            - startTime:asc (上课时间升序,默认)
+            - startTime:desc (上课时间降序)
+          schema:
+            type: string
+            default: "startTime:asc"
+        - name: count
+          in: query
+          schema:
+            type: boolean
+            default: false
+        - name: courseId
+          in: query
+          description: 按课程ID筛选
+          schema:
+            type: string
+            format: uuid
+          example: "c7e8f9a0-1234-5678-90ab-cdef12345678"
+        - name: startTimeFrom
+          in: query
+          description: 时间范围-开始时间
+          schema:
+            type: string
+            format: date-time
+          example: "2025-11-20T00:00:00.000Z"
+        - name: startTimeTo
+          in: query
+          description: 时间范围-结束时间
+          schema:
+            type: string
+            format: date-time
+          example: "2025-11-30T23:59:59.999Z"
+      responses:
+        '200':
+          description: 成功返回时间片列表
+          headers:
+            X-Request-Id:
+              schema:
+                type: string
+                format: uuid
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/SuccessResponse'
+                  - type: object
+                    properties:
+                      data:
+                        type: object
+                        required:
+                          - items
+                          - page
+                          - limit
+                        properties:
+                          items:
+                            type: array
+                            items:
+                              $ref: '#/components/schemas/Schedule'
+                          page:
+                            type: integer
+                          limit:
+                            type: integer
+                          total:
+                            type: integer
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+
+  /api/v1/coach/schedules/{scheduleId}:
+    patch:
+      tags:
+        - 教练时间片管理
+      summary: 更新时间片
+      description: |
+        教练更新时间片的时间或名额。
+
+        **限制**: 不能修改已有预约的时间片的 startTime/endTime。
+
+        **权限要求**: BearerAuth + Role.COACH + 时间片所有权
+      operationId: updateSchedule
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: scheduleId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpdateScheduleDto'
+            examples:
+              增加名额:
+                value:
+                  maxSlots: 5
+      responses:
+        '200':
+          description: 时间片更新成功
+          headers:
+            X-Request-Id:
+              schema:
+                type: string
+                format: uuid
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/SuccessResponse'
+                  - type: object
+                    properties:
+                      data:
+                        $ref: '#/components/schemas/Schedule'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          description: 时间片不存在
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '409':
+          description: 冲突 - 时间片已有预约,不允许修改时间
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+
+    delete:
+      tags:
+        - 教练时间片管理
+      summary: 删除时间片
+      description: |
+        教练删除时间片。
+
+        **限制**: 只能删除"无预约"的时间片。
+
+        **权限要求**: BearerAuth + Role.COACH + 时间片所有权
+      operationId: deleteSchedule
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: scheduleId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '200':
+          description: 时间片删除成功
+          headers:
+            X-Request-Id:
+              schema:
+                type: string
+                format: uuid
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SuccessResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          description: 时间片不存在
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '409':
+          description: 冲突 - 时间片已有预约,不能删除
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              examples:
+                时间片已有预约:
+                  value:
+                    code: 409
+                    errorCode: "SCHEDULE_HAS_BOOKINGS"
+                    message: "该时间片已有预约,不能删除"
+                    error: "Conflict"
+                    path: "/api/v1/coach/schedules/s1t2u3v4-5678-90ab-cdef-1234567890ab"
+                    method: "DELETE"
+                    timestamp: "2025-11-16T10:30:00.000Z"
+                    requestId: "550e8400-e29b-41d4-a716-446655440007"
+
+  # ==================== 模块三: 用户侧课程浏览 ====================
+  /api/v1/courses:
+    get:
+      tags:
+        - 课程浏览
+      summary: 搜索课程
+      description: |
+        公开的课程市场,支持多维度筛选和搜索。
+
+        **仅展示已发布的课程** (status=published)
+
+        **权限要求**: 无 (公开访问)
+      operationId: searchCourses
+      security: []
+      parameters:
+        - name: page
+          in: query
+          schema:
+            type: integer
+            minimum: 1
+            default: 1
+        - name: limit
+          in: query
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 100
+            default: 20
+        - name: sort
+          in: query
+          description: |
+            排序规则:
+            - createdAt:desc (最新发布,默认)
+            - price:asc (价格升序)
+            - price:desc (价格降序)
+            - enrolledCount:desc (最热门)
+          schema:
+            type: string
+            default: "createdAt:desc"
+        - name: count
+          in: query
+          schema:
+            type: boolean
+            default: false
+        - name: areaCode
+          in: query
+          description: |
+            行政区划代码筛选 (仅线下课程)
+            支持模糊匹配:
+            - 110000 匹配所有北京市课程
+            - 1101 匹配北京市市辖区
+            - 110101 精确匹配东城区
+          schema:
+            type: string
+            pattern: '^\d{2,6}$'
+          example: "110000"
+        - name: keyword
+          in: query
+          description: 关键词搜索 (匹配课程标题、描述、标签)
+          schema:
+            type: string
+          example: "减脂"
+        - name: priceMin
+          in: query
+          schema:
+            type: number
+            minimum: 0
+          example: 0
+        - name: priceMax
+          in: query
+          schema:
+            type: number
+            minimum: 0
+          example: 500
+        - name: level
+          in: query
+          schema:
+            type: string
+            enum: [beginner, intermediate, advanced]
+          example: "beginner"
+        - name: isOnline
+          in: query
+          schema:
+            type: boolean
+      responses:
+        '200':
+          description: 成功返回课程列表
+          headers:
+            X-Request-Id:
+              schema:
+                type: string
+                format: uuid
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/SuccessResponse'
+                  - type: object
+                    properties:
+                      data:
+                        type: object
+                        required:
+                          - items
+                          - page
+                          - limit
+                        properties:
+                          items:
+                            type: array
+                            items:
+                              $ref: '#/components/schemas/Course'
+                          page:
+                            type: integer
+                          limit:
+                            type: integer
+                          total:
+                            type: integer
+        '400':
+          $ref: '#/components/responses/BadRequest'
+
+  /api/v1/courses/{courseId}:
+    get:
+      tags:
+        - 课程浏览
+      summary: 查看课程详情
+      description: |
+        查看已发布课程的详情。
+
+        **P1-v2 修订**: 移除硬编码的 coachProfile 嵌套。前端应并发调用:
+        - GET /courses/{courseId} (获取课程)
+        - GET /coach-profiles/{coachId} (获取教练资料)
+
+        **仅能查看已发布的课程** (status=published)
+
+        **权限要求**: 无 (公开访问)
+      operationId: getCourseDetail
+      security: []
+      parameters:
+        - name: courseId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+          example: "c7e8f9a0-1234-5678-90ab-cdef12345678"
+      responses:
+        '200':
+          description: 成功返回课程详情
+          headers:
+            X-Request-Id:
+              schema:
+                type: string
+                format: uuid
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/SuccessResponse'
+                  - type: object
+                    properties:
+                      data:
+                        $ref: '#/components/schemas/Course'
+              examples:
+                成功响应:
+                  value:
+                    code: 200
+                    message: "success"
+                    data:
+                      id: "c7e8f9a0-1234-5678-90ab-cdef12345678"
+                      coachId: "a1b2c3d4-5678-90ab-cdef-1234567890ab"
+                      title: "私人健身训练 - 减脂塑形"
+                      description: "专业私教一对一指导,针对性制定减脂塑形计划..."
+                      price: 299.00
+                      durationMinutes: 60
+                      level: "beginner"
+                      maxStudents: 1
+                      enrolledCount: 15
+                      status: "published"
+                      isOnline: false
+                      location: "北京市朝阳区某某健身房"
+                      areaCode: "110105"
+                      tags: ["减脂", "塑形", "私教"]
+                      coverImage: "https://oss.example.com/courses/cover1.jpg"
+                      images: ["https://oss.example.com/courses/img1.jpg"]
+                      videos: ["https://oss.example.com/courses/intro.mp4"]
+                      requirements: "无需基础,适合所有健身爱好者"
+                      objectives: "4周减重5-8kg,提升体能"
+                      createdAt: "2025-11-16T10:00:00.000Z"
+                      updatedAt: "2025-11-16T10:30:00.000Z"
+                    timestamp: "2025-11-16T10:30:00.000Z"
+        '404':
+          description: 课程不存在或未发布
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+
+  # ==================== 模块四: 教练档案查询 [NEW] ====================
+  /api/v1/coach-profiles/{coachId}:
+    get:
+      tags:
+        - 教练档案
+      summary: 获取教练资料
+      description: |
+        查询教练的公开资料。
+
+        **P1-v2 新增**: 移除硬编码 expand,支持前端并发调用。
+
+        **前端并发调用示例**:
+        ```javascript
+        const [course, coachProfile] = await Promise.all([
+          fetch('/api/v1/courses/xxx'),
+          fetch('/api/v1/coach-profiles/yyy')
+        ]);
+        ```
+
+        **权限要求**: 无 (公开访问)
+      operationId: getCoachProfile
+      security: []
+      parameters:
+        - name: coachId
+          in: path
+          description: 教练ID (即 User.id,role=COACH)
+          required: true
+          schema:
+            type: string
+            format: uuid
+          example: "a1b2c3d4-5678-90ab-cdef-1234567890ab"
+      responses:
+        '200':
+          description: 成功返回教练资料
+          headers:
+            X-Request-Id:
+              schema:
+                type: string
+                format: uuid
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/SuccessResponse'
+                  - type: object
+                    properties:
+                      data:
+                        $ref: '#/components/schemas/CoachProfile'
+              examples:
+                成功响应:
+                  value:
+                    code: 200
+                    message: "success"
+                    data:
+                      id: "p1q2r3s4-5678-90ab-cdef-1234567890ab"
+                      userId: "a1b2c3d4-5678-90ab-cdef-1234567890ab"
+                      bio: "国家一级健身教练,10年从业经验"
+                      specialties: ["减脂", "增肌", "体能训练"]
+                      certifications: ["国家一级健身教练", "ACSM-CPT"]
+                      yearsOfExperience: 10
+                      averageRating: 4.8
+                      totalStudents: 156
+                      avatar: "https://oss.example.com/avatars/coach1.jpg"
+                    timestamp: "2025-11-16T10:30:00.000Z"
+        '404':
+          description: 教练不存在
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+
+  /api/v1/coach-profiles:
+    get:
+      tags:
+        - 教练档案
+      summary: 搜索教练
+      description: |
+        搜索教练,支持按擅长领域、评分等筛选。
+
+        **权限要求**: 无 (公开访问)
+      operationId: searchCoachProfiles
+      security: []
+      parameters:
+        - name: page
+          in: query
+          schema:
+            type: integer
+            minimum: 1
+            default: 1
+        - name: limit
+          in: query
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 100
+            default: 20
+        - name: sort
+          in: query
+          description: |
+            排序规则:
+            - averageRating:desc (评分降序,默认)
+            - totalStudents:desc (学员数降序)
+          schema:
+            type: string
+            default: "averageRating:desc"
+        - name: count
+          in: query
+          schema:
+            type: boolean
+            default: false
+        - name: specialty
+          in: query
+          description: 按擅长领域筛选
+          schema:
+            type: string
+          example: "减脂"
+        - name: minRating
+          in: query
+          description: 最低评分
+          schema:
+            type: number
+            minimum: 0
+            maximum: 5
+          example: 4.5
+      responses:
+        '200':
+          description: 成功返回教练列表
+          headers:
+            X-Request-Id:
+              schema:
+                type: string
+                format: uuid
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/SuccessResponse'
+                  - type: object
+                    properties:
+                      data:
+                        type: object
+                        required:
+                          - items
+                          - page
+                          - limit
+                        properties:
+                          items:
+                            type: array
+                            items:
+                              $ref: '#/components/schemas/CoachProfile'
+                          page:
+                            type: integer
+                          limit:
+                            type: integer
+                          total:
+                            type: integer
+
+  # ==================== 模块五: 用户侧预约 ====================
+  /api/v1/bookings:
+    post:
+      tags:
+        - 预约管理
+      summary: 创建新预约
+      description: |
+        用户预约课程。预约成功后,系统创建"待支付"订单 (Order.status = PENDING_PAYMENT)。
+
+        **业务流程**:
+        1. 验证课程和时间片存在
+        2. 检查时间片库存 (Schedule.availableSlots > 0)
+        3. 检查用户是否有时间冲突
+        4. 创建订单 (Order.status = PENDING_PAYMENT)
+        5. 锁定时间片库存 (扣减 availableSlots)
+        6. 返回订单信息 (用户需在15分钟内支付)
+
+        **权限要求**: BearerAuth + Role.USER
+      operationId: createBooking
+      security:
+        - BearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateBookingDto'
+            examples:
+              正常预约:
+                value:
+                  courseId: "c7e8f9a0-1234-5678-90ab-cdef12345678"
+                  scheduleId: "s1t2u3v4-5678-90ab-cdef-1234567890ab"
+      responses:
+        '201':
+          description: 预约成功,返回待支付订单
+          headers:
+            X-Request-Id:
+              schema:
+                type: string
+                format: uuid
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/SuccessResponse'
+                  - type: object
+                    properties:
+                      data:
+                        $ref: '#/components/schemas/Order'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          description: 课程或时间片不存在
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              examples:
+                课程不存在:
+                  value:
+                    code: 404
+                    errorCode: "COURSE_NOT_FOUND"
+                    message: "课程不存在或未发布"
+                    error: "Not Found"
+                    path: "/api/v1/bookings"
+                    method: "POST"
+                    timestamp: "2025-11-16T10:30:00.000Z"
+                    requestId: "550e8400-e29b-41d4-a716-446655440008"
+                时间片不存在:
+                  value:
+                    code: 404
+                    errorCode: "SCHEDULE_NOT_FOUND"
+                    message: "该课程时间片不存在"
+                    error: "Not Found"
+                    path: "/api/v1/bookings"
+                    method: "POST"
+                    timestamp: "2025-11-16T10:30:00.000Z"
+                    requestId: "550e8400-e29b-41d4-a716-446655440009"
+        '409':
+          description: 冲突 - 库存不足或时间冲突
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              examples:
+                时间片已售罄:
+                  value:
+                    code: 409
+                    errorCode: "SCHEDULE_SOLD_OUT"
+                    message: "该时间片名额已满,请选择其他时间"
+                    error: "Conflict"
+                    path: "/api/v1/bookings"
+                    method: "POST"
+                    timestamp: "2025-11-16T10:30:00.000Z"
+                    requestId: "550e8400-e29b-41d4-a716-446655440010"
+                时间冲突:
+                  value:
+                    code: 409
+                    errorCode: "SCHEDULE_TIME_CONFLICT"
+                    message: "您在该时间段已有其他课程安排"
+                    error: "Conflict"
+                    path: "/api/v1/bookings"
+                    method: "POST"
+                    timestamp: "2025-11-16T10:30:00.000Z"
+                    requestId: "550e8400-e29b-41d4-a716-446655440011"
+
+    get:
+      tags:
+        - 预约管理
+      summary: 获取我的预约列表
+      description: |
+        用户查询自己的所有预约。支持分页、状态筛选、排序。
+
+        **P1-v2 修订**: 返回轻量化的 BookingSummary,避免 N+1 查询。
+
+        **权限要求**: BearerAuth + Role.USER
+      operationId: getMyBookings
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: page
+          in: query
+          schema:
+            type: integer
+            minimum: 1
+            default: 1
+        - name: limit
+          in: query
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 100
+            default: 10
+        - name: sort
+          in: query
+          description: |
+            排序规则:
+            - createdAt:desc (最新预约,默认)
+            - startTime:asc (按上课时间升序)
+          schema:
+            type: string
+            default: "createdAt:desc"
+        - name: count
+          in: query
+          schema:
+            type: boolean
+            default: false
+        - name: status
+          in: query
+          description: 按订单状态筛选
+          schema:
+            type: string
+            enum: [PENDING_PAYMENT, PAID, COMPLETED, CANCELLED, REFUNDED]
+      responses:
+        '200':
+          description: 成功返回预约列表
+          headers:
+            X-Request-Id:
+              schema:
+                type: string
+                format: uuid
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/SuccessResponse'
+                  - type: object
+                    properties:
+                      data:
+                        type: object
+                        required:
+                          - items
+                          - page
+                          - limit
+                        properties:
+                          items:
+                            type: array
+                            items:
+                              $ref: '#/components/schemas/BookingSummary'
+                          page:
+                            type: integer
+                          limit:
+                            type: integer
+                          total:
+                            type: integer
+              examples:
+                成功响应:
+                  value:
+                    code: 200
+                    message: "success"
+                    data:
+                      items:
+                        - id: "o1r2d3e4-5678-90ab-cdef-1234567890ab"
+                          orderNumber: "ORD20251116103045123"
+                          courseId: "c7e8f9a0-1234-5678-90ab-cdef12345678"
+                          courseTitle: "私人健身训练 - 减脂塑形"
+                          coachName: "张教练"
+                          startTime: "2025-11-20T14:00:00.000Z"
+                          endTime: "2025-11-20T15:00:00.000Z"
+                          finalAmount: 299.00
+                          status: "PAID"
+                          createdAt: "2025-11-16T10:30:45.000Z"
+                      page: 1
+                      limit: 10
+                      total: 5
+                    timestamp: "2025-11-16T10:30:00.000Z"
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+
+  /api/v1/bookings/{bookingId}:
+    get:
+      tags:
+        - 预约管理
+      summary: 获取预约详情
+      description: |
+        用户查看单个预约的详情 (包含订单状态、课程信息、教练信息)。
+
+        **权限要求**: BearerAuth + Role.USER + 预约所有权
+      operationId: getBookingById
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: bookingId
+          in: path
+          description: 预约ID (即订单ID)
+          required: true
+          schema:
+            type: string
+            format: uuid
+          example: "o1r2d3e4-5678-90ab-cdef-1234567890ab"
+      responses:
+        '200':
+          description: 成功返回预约详情
+          headers:
+            X-Request-Id:
+              schema:
+                type: string
+                format: uuid
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/SuccessResponse'
+                  - type: object
+                    properties:
+                      data:
+                        $ref: '#/components/schemas/BookingWithDetails'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          description: 预约不存在
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+
+  /api/v1/bookings/{bookingId}/cancel:
+    patch:
+      tags:
+        - 预约管理
+      summary: 取消预约
+      description: |
+        用户取消预约。
+
+        **业务规则**:
+        - 只能取消"待支付"和"已支付"状态的订单
+        - 已支付订单取消后,自动触发退款流程 (订单状态变为 REFUNDED)
+        - 取消后释放时间片库存 (恢复 availableSlots)
+
+        **权限要求**: BearerAuth + Role.USER + 预约所有权
+      operationId: cancelBooking
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: bookingId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                reason:
+                  type: string
+                  description: 取消原因 (可选)
+                  maxLength: 500
+                  example: "临时有事,无法参加"
+      responses:
+        '200':
+          description: 取消成功
+          headers:
+            X-Request-Id:
+              schema:
+                type: string
+                format: uuid
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/SuccessResponse'
+                  - type: object
+                    properties:
+                      data:
+                        $ref: '#/components/schemas/Order'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          description: 预约不存在
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '409':
+          description: 冲突 - 订单状态不允许取消
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+
+  # ==================== 模块六: 通用日历 ====================
+  /api/v1/calendar/my-schedule:
+    get:
+      tags:
+        - 日历
+      summary: 获取我的课程表
+      description: |
+        用户/教练查看个人课程表。
+
+        **业务逻辑**:
+        - 如果用户角色是 USER,返回"我"作为学员的课程安排 (我预约的课程)
+        - 如果用户角色是 COACH,返回"我"作为教练的课程安排 (我授课的课程)
+
+        **权限要求**: BearerAuth (USER/COACH)
+      operationId: getMySchedule
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: startTime
+          in: query
+          description: 查询开始时间 (ISO 8601)
+          required: true
+          schema:
+            type: string
+            format: date-time
+          example: "2025-11-16T00:00:00.000Z"
+        - name: endTime
+          in: query
+          description: 查询结束时间 (ISO 8601)
+          required: true
+          schema:
+            type: string
+            format: date-time
+          example: "2025-11-30T23:59:59.999Z"
+      responses:
+        '200':
+          description: 成功返回课程表
+          headers:
+            X-Request-Id:
+              schema:
+                type: string
+                format: uuid
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/SuccessResponse'
+                  - type: object
+                    properties:
+                      data:
+                        type: object
+                        required:
+                          - events
+                        properties:
+                          events:
+                            type: array
+                            items:
+                              $ref: '#/components/schemas/ScheduleEvent'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+
+# ==================== 组件定义 ====================
+components:
+  # ==================== 安全方案 (复用 P0.5) ====================
+  securitySchemes:
+    BearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+      description: |
+        JWT Bearer Token 认证。
+        在请求头中添加: Authorization: Bearer <your-jwt-token>
+
+  # ==================== 响应模板 ====================
+  responses:
+    Unauthorized:
+      description: 未授权 - Token无效或过期
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+          examples:
+            Token过期:
+              value:
+                code: 401
+                errorCode: "TOKEN_EXPIRED"
+                message: "访问令牌已过期"
+                error: "Unauthorized"
+                path: "/api/v1/..."
+                method: "GET"
+                timestamp: "2025-11-16T10:30:00.000Z"
+                requestId: "550e8400-e29b-41d4-a716-446655440099"
+
+    Forbidden:
+      description: 权限不足
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+          examples:
+            权限不足:
+              value:
+                code: 403
+                errorCode: "PERMISSION_DENIED"
+                message: "您无权访问此资源"
+                error: "Forbidden"
+                path: "/api/v1/..."
+                method: "GET"
+                timestamp: "2025-11-16T10:30:00.000Z"
+                requestId: "550e8400-e29b-41d4-a716-446655440098"
+
+    BadRequest:
+      description: 请求参数验证失败
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+          examples:
+            参数验证失败:
+              value:
+                code: 400
+                errorCode: "VALIDATION_ERROR"
+                message: "请求参数验证失败"
+                error: "Bad Request"
+                details:
+                  - field: "fieldName"
+                    message: "validation message"
+                path: "/api/v1/..."
+                method: "POST"
+                timestamp: "2025-11-16T10:30:00.000Z"
+                requestId: "550e8400-e29b-41d4-a716-446655440097"
+
+  # ==================== Schemas ====================
+  schemas:
+    # ==================== P0.5 基础 Schemas (复用) ====================
+    SuccessResponse:
+      type: object
+      required:
+        - code
+        - message
+        - data
+        - timestamp
+      properties:
+        code:
+          type: integer
+          description: HTTP状态码
+          example: 200
+        message:
+          type: string
+          description: 响应消息
+          example: "success"
+        data:
+          description: 业务数据
+        timestamp:
+          type: string
+          format: date-time
+          description: 响应时间戳
+          example: "2025-11-16T10:30:00.000Z"
+
+    ErrorResponse:
+      type: object
+      required:
+        - code
+        - errorCode
+        - message
+        - error
+        - path
+        - method
+        - timestamp
+      properties:
+        code:
+          type: integer
+          description: HTTP状态码
+          example: 400
+        errorCode:
+          type: string
+          description: |
+            机器可读错误码 (P0.5 新增)
+
+            P1 预约模块特有错误码:
+            - COURSE_NOT_FOUND: 课程不存在
+            - COURSE_NOT_PUBLISHED: 课程未发布
+            - COURSE_CANNOT_DELETE: 课程状态不允许删除
+            - SCHEDULE_NOT_FOUND: 时间片不存在
+            - SCHEDULE_SOLD_OUT: 时间片已售罄
+            - SCHEDULE_TIME_CONFLICT: 时间冲突
+            - SCHEDULE_HAS_BOOKINGS: 时间片已有预约
+            - BOOKING_NOT_FOUND: 预约不存在
+            - BOOKING_CANNOT_CANCEL: 订单状态不允许取消
+            - INVALID_AREA_CODE: 行政区划代码无效
+
+            通用错误码:
+            - VALIDATION_ERROR: 参数验证失败
+            - TOKEN_EXPIRED: Token已过期
+            - PERMISSION_DENIED: 权限不足
+          example: "VALIDATION_ERROR"
+        message:
+          type: string
+          description: 人类可读的错误消息
+          example: "请求参数验证失败"
+        error:
+          type: string
+          description: 错误类型
+          example: "Bad Request"
+        details:
+          type: array
+          description: 详细错误信息 (可选,通常用于参数验证错误)
+          items:
+            type: object
+            properties:
+              field:
+                type: string
+                description: 错误字段名
+              message:
+                type: string
+                description: 错误详情
+        path:
+          type: string
+          description: 请求路径
+          example: "/api/v1/coach/courses"
+        method:
+          type: string
+          description: 请求方法
+          example: "POST"
+        timestamp:
+          type: string
+          format: date-time
+          description: 错误发生时间
+          example: "2025-11-16T10:30:00.000Z"
+        requestId:
+          type: string
+          format: uuid
+          description: |
+            请求追踪ID (P0.5 新增)
+            用户反馈问题时可提供此ID
+          example: "550e8400-e29b-41d4-a716-446655440000"
+
+    # ==================== P1 DTOs ====================
+    CreateCourseDto:
+      type: object
+      required:
+        - title
+        - description
+        - price
+        - durationMinutes
+        - maxStudents
+        - level
+        - isOnline
+      properties:
+        title:
+          type: string
+          description: 课程标题
+          minLength: 5
+          maxLength: 100
+          example: "私人健身训练 - 减脂塑形"
+        description:
+          type: string
+          description: 课程详细描述
+          minLength: 20
+          maxLength: 2000
+          example: "专业私教一对一指导,针对性制定减脂塑形计划..."
+        price:
+          type: number
+          description: 课程价格(元)
+          minimum: 0
+          maximum: 99999
+          example: 299.00
+        durationMinutes:
+          type: integer
+          description: 课程时长(分钟)
+          minimum: 15
+          maximum: 480
+          example: 60
+        maxStudents:
+          type: integer
+          description: 最大学员数
+          minimum: 1
+          maximum: 50
+          example: 1
+        level:
+          type: string
+          description: 课程难度等级
+          enum: [beginner, intermediate, advanced]
+          example: "beginner"
+        isOnline:
+          type: boolean
+          description: 是否线上课程
+          example: false
+        location:
+          type: string
+          description: 上课地点(线下课程必填)
+          maxLength: 200
+          example: "北京市朝阳区某某健身房"
+        areaCode:
+          type: string
+          description: |
+            行政区划代码 (P0.5 规范)
+            用于线下课程地理位置标记
+            遵循 GB/T 2260 标准,必须是6位数字
+          pattern: '^\d{6}$'
+          example: "110105"
+        tags:
+          type: array
+          description: 课程标签
+          items:
+            type: string
+          example: ["减脂", "塑形", "私教"]
+        coverImage:
+          type: string
+          description: 课程封面图片URL
+          example: "https://oss.example.com/courses/cover1.jpg"
+        images:
+          type: array
+          description: 课程详情图片URLs
+          items:
+            type: string
+          example: ["https://oss.example.com/courses/img1.jpg"]
+        videos:
+          type: array
+          description: 课程视频URLs
+          items:
+            type: string
+          example: ["https://oss.example.com/courses/intro.mp4"]
+        requirements:
+          type: string
+          description: 课程要求
+          maxLength: 500
+          example: "无需基础,适合所有健身爱好者"
+        objectives:
+          type: string
+          description: 课程目标
+          maxLength: 500
+          example: "4周减重5-8kg,提升体能"
+
+    UpdateCourseDto:
+      type: object
+      description: 更新课程DTO (Partial of CreateCourseDto, 所有字段可选)
+      properties:
+        title:
+          type: string
+          minLength: 5
+          maxLength: 100
+        description:
+          type: string
+          minLength: 20
+          maxLength: 2000
+        price:
+          type: number
+          minimum: 0
+          maximum: 99999
+        durationMinutes:
+          type: integer
+          minimum: 15
+          maximum: 480
+        maxStudents:
+          type: integer
+          minimum: 1
+          maximum: 50
+        level:
+          type: string
+          enum: [beginner, intermediate, advanced]
+        isOnline:
+          type: boolean
+        location:
+          type: string
+          maxLength: 200
+        areaCode:
+          type: string
+          pattern: '^\d{6}$'
+        tags:
+          type: array
+          items:
+            type: string
+        coverImage:
+          type: string
+        images:
+          type: array
+          items:
+            type: string
+        videos:
+          type: array
+          items:
+            type: string
+        requirements:
+          type: string
+          maxLength: 500
+        objectives:
+          type: string
+          maxLength: 500
+
+    UpdateCourseStatusDto:
+      type: object
+      required:
+        - status
+      properties:
+        status:
+          type: string
+          description: 课程状态
+          enum: [draft, published, archived]
+          example: "published"
+
+    CreateScheduleDto:
+      type: object
+      required:
+        - courseId
+        - startTime
+        - endTime
+        - maxSlots
+      properties:
+        courseId:
+          type: string
+          format: uuid
+          description: 课程ID
+          example: "c7e8f9a0-1234-5678-90ab-cdef12345678"
+        startTime:
+          type: string
+          format: date-time
+          description: 上课开始时间
+          example: "2025-11-20T14:00:00.000Z"
+        endTime:
+          type: string
+          format: date-time
+          description: 上课结束时间
+          example: "2025-11-20T15:00:00.000Z"
+        maxSlots:
+          type: integer
+          description: 最大名额 (不能超过课程的 maxStudents)
+          minimum: 1
+          example: 1
+
+    UpdateScheduleDto:
+      type: object
+      description: 更新时间片DTO (部分更新)
+      properties:
+        startTime:
+          type: string
+          format: date-time
+          description: 上课开始时间 (只能修改无预约的时间片)
+        endTime:
+          type: string
+          format: date-time
+          description: 上课结束时间 (只能修改无预约的时间片)
+        maxSlots:
+          type: integer
+          description: 最大名额 (可增加,不可低于已预约数)
+          minimum: 1
+
+    CreateBookingDto:
+      type: object
+      required:
+        - courseId
+        - scheduleId
+      properties:
+        courseId:
+          type: string
+          format: uuid
+          description: 课程ID
+          example: "c7e8f9a0-1234-5678-90ab-cdef12345678"
+        scheduleId:
+          type: string
+          format: uuid
+          description: 课程时间片ID
+          example: "s1t2u3v4-5678-90ab-cdef-1234567890ab"
+
+    # ==================== P1 Entities ====================
+    Course:
+      type: object
+      required:
+        - id
+        - coachId
+        - title
+        - description
+        - price
+        - durationMinutes
+        - level
+        - maxStudents
+        - enrolledCount
+        - status
+        - isOnline
+        - createdAt
+        - updatedAt
+      properties:
+        id:
+          type: string
+          format: uuid
+          description: 课程ID
+          example: "c7e8f9a0-1234-5678-90ab-cdef12345678"
+        coachId:
+          type: string
+          format: uuid
+          description: 教练ID
+          example: "a1b2c3d4-5678-90ab-cdef-1234567890ab"
+        title:
+          type: string
+          example: "私人健身训练 - 减脂塑形"
+        description:
+          type: string
+          example: "专业私教一对一指导..."
+        price:
+          type: number
+          example: 299.00
+        durationMinutes:
+          type: integer
+          example: 60
+        level:
+          type: string
+          enum: [beginner, intermediate, advanced]
+          example: "beginner"
+        tags:
+          type: array
+          items:
+            type: string
+          example: ["减脂", "塑形"]
+        coverImage:
+          type: string
+          nullable: true
+          example: "https://oss.example.com/courses/cover1.jpg"
+        images:
+          type: array
+          items:
+            type: string
+          example: []
+        videos:
+          type: array
+          items:
+            type: string
+          example: []
+        maxStudents:
+          type: integer
+          example: 1
+        enrolledCount:
+          type: integer
+          description: 已报名人数
+          example: 0
+        status:
+          type: string
+          enum: [draft, published, archived]
+          example: "draft"
+        isOnline:
+          type: boolean
+          example: false
+        location:
+          type: string
+          nullable: true
+          example: "北京市朝阳区某某健身房"
+        areaCode:
+          type: string
+          nullable: true
+          description: |
+            行政区划代码 (P0.5 规范)
+            遵循 GB/T 2260 标准
+          pattern: '^\d{6}$'
+          example: "110105"
+        requirements:
+          type: string
+          nullable: true
+          example: "无需基础"
+        objectives:
+          type: string
+          nullable: true
+          example: "4周减重5-8kg"
+        createdAt:
+          type: string
+          format: date-time
+          example: "2025-11-16T10:00:00.000Z"
+        updatedAt:
+          type: string
+          format: date-time
+          example: "2025-11-16T10:30:00.000Z"
+
+    CoachProfile:
+      type: object
+      required:
+        - id
+        - userId
+        - bio
+        - specialties
+        - yearsOfExperience
+      properties:
+        id:
+          type: string
+          format: uuid
+          example: "p1q2r3s4-5678-90ab-cdef-1234567890ab"
+        userId:
+          type: string
+          format: uuid
+          example: "a1b2c3d4-5678-90ab-cdef-1234567890ab"
+        bio:
+          type: string
+          description: 教练简介
+          example: "国家一级健身教练,10年从业经验"
+        specialties:
+          type: array
+          description: 擅长领域
+          items:
+            type: string
+          example: ["减脂", "增肌", "体能训练"]
+        certifications:
+          type: array
+          description: 资质证书
+          items:
+            type: string
+          example: ["国家一级健身教练", "ACSM-CPT"]
+        yearsOfExperience:
+          type: integer
+          description: 从业年限
+          example: 10
+        averageRating:
+          type: number
+          description: 平均评分
+          example: 4.8
+        totalStudents:
+          type: integer
+          description: 累计学员数
+          example: 156
+        avatar:
+          type: string
+          nullable: true
+          example: "https://oss.example.com/avatars/coach1.jpg"
+
+    Schedule:
+      type: object
+      required:
+        - id
+        - courseId
+        - startTime
+        - endTime
+        - availableSlots
+        - maxSlots
+        - createdAt
+        - updatedAt
+      properties:
+        id:
+          type: string
+          format: uuid
+          example: "s1t2u3v4-5678-90ab-cdef-1234567890ab"
+        courseId:
+          type: string
+          format: uuid
+          example: "c7e8f9a0-1234-5678-90ab-cdef12345678"
+        startTime:
+          type: string
+          format: date-time
+          description: 上课开始时间
+          example: "2025-11-20T14:00:00.000Z"
+        endTime:
+          type: string
+          format: date-time
+          description: 上课结束时间
+          example: "2025-11-20T15:00:00.000Z"
+        availableSlots:
+          type: integer
+          description: 剩余名额
+          example: 1
+        maxSlots:
+          type: integer
+          description: 最大名额
+          example: 1
+        createdAt:
+          type: string
+          format: date-time
+          example: "2025-11-16T10:30:00.000Z"
+        updatedAt:
+          type: string
+          format: date-time
+          example: "2025-11-16T10:30:00.000Z"
+
+    Order:
+      type: object
+      required:
+        - id
+        - orderNumber
+        - userId
+        - courseId
+        - scheduleId
+        - amount
+        - discount
+        - finalAmount
+        - status
+        - createdAt
+        - updatedAt
+      properties:
+        id:
+          type: string
+          format: uuid
+          description: 订单ID
+          example: "o1r2d3e4-5678-90ab-cdef-1234567890ab"
+        orderNumber:
+          type: string
+          description: 订单号
+          example: "ORD20251116103045123"
+        userId:
+          type: string
+          format: uuid
+          description: 用户ID
+          example: "u1s2e3r4-5678-90ab-cdef-1234567890ab"
+        courseId:
+          type: string
+          format: uuid
+          description: 课程ID
+          example: "c7e8f9a0-1234-5678-90ab-cdef12345678"
+        scheduleId:
+          type: string
+          format: uuid
+          description: 时间片ID
+          example: "s1t2u3v4-5678-90ab-cdef-1234567890ab"
+        amount:
+          type: number
+          description: 原价
+          example: 299.00
+        discount:
+          type: number
+          description: 优惠金额
+          example: 0.00
+        finalAmount:
+          type: number
+          description: 实付金额
+          example: 299.00
+        status:
+          type: string
+          description: |
+            订单状态
+            - PENDING_PAYMENT: 待支付
+            - PAID: 已支付
+            - COMPLETED: 已完成
+            - CANCELLED: 已取消
+            - REFUNDED: 已退款
+          enum: [PENDING_PAYMENT, PAID, COMPLETED, CANCELLED, REFUNDED]
+          example: "PENDING_PAYMENT"
+        paymentMethod:
+          type: string
+          nullable: true
+          enum: [WECHAT, ALIPAY]
+          example: null
+        transactionId:
+          type: string
+          nullable: true
+          description: 第三方支付交易ID
+          example: null
+        paidAt:
+          type: string
+          format: date-time
+          nullable: true
+          example: null
+        cancelledAt:
+          type: string
+          format: date-time
+          nullable: true
+          example: null
+        cancelReason:
+          type: string
+          nullable: true
+          example: null
+        refundedAt:
+          type: string
+          format: date-time
+          nullable: true
+          example: null
+        refundReason:
+          type: string
+          nullable: true
+          example: null
+        notes:
+          type: string
+          nullable: true
+          example: null
+        createdAt:
+          type: string
+          format: date-time
+          example: "2025-11-16T10:30:45.000Z"
+        updatedAt:
+          type: string
+          format: date-time
+          example: "2025-11-16T10:30:45.000Z"
+
+    BookingSummary:
+      type: object
+      description: |
+        预约列表轻量化视图模型 (P1-v2 新增)
+        避免 N+1 查询,大幅提升列表性能
+      required:
+        - id
+        - orderNumber
+        - courseId
+        - courseTitle
+        - coachName
+        - startTime
+        - endTime
+        - finalAmount
+        - status
+        - createdAt
+      properties:
+        id:
+          type: string
+          format: uuid
+          description: 订单ID
+          example: "o1r2d3e4-5678-90ab-cdef-1234567890ab"
+        orderNumber:
+          type: string
+          description: 订单号
+          example: "ORD20251116103045123"
+        courseId:
+          type: string
+          format: uuid
+          description: 课程ID
+          example: "c7e8f9a0-1234-5678-90ab-cdef12345678"
+        courseTitle:
+          type: string
+          description: 课程标题
+          example: "私人健身训练 - 减脂塑形"
+        coachName:
+          type: string
+          description: 教练姓名
+          example: "张教练"
+        startTime:
+          type: string
+          format: date-time
+          description: 上课开始时间
+          example: "2025-11-20T14:00:00.000Z"
+        endTime:
+          type: string
+          format: date-time
+          description: 上课结束时间
+          example: "2025-11-20T15:00:00.000Z"
+        finalAmount:
+          type: number
+          description: 实付金额
+          example: 299.00
+        status:
+          type: string
+          enum: [PENDING_PAYMENT, PAID, COMPLETED, CANCELLED, REFUNDED]
+          example: "PAID"
+        createdAt:
+          type: string
+          format: date-time
+          description: 预约创建时间
+          example: "2025-11-16T10:30:45.000Z"
+
+    BookingWithDetails:
+      allOf:
+        - $ref: '#/components/schemas/Order'
+        - type: object
+          description: |
+            预约详情完整视图 (仅用于详情页)
+            包含完整的课程和时间片信息
+          required:
+            - course
+            - schedule
+          properties:
+            course:
+              $ref: '#/components/schemas/Course'
+            schedule:
+              $ref: '#/components/schemas/Schedule'
+
+    ScheduleEvent:
+      type: object
+      description: |
+        日历事件视图模型 (扁平化设计)
+        与 BookingSummary 设计哲学一致
+      required:
+        - id
+        - type
+        - courseId
+        - courseTitle
+        - startTime
+        - endTime
+      properties:
+        id:
+          type: string
+          format: uuid
+          description: 事件ID
+          example: "e1v2e3n4-5678-90ab-cdef-1234567890ab"
+        type:
+          type: string
+          description: |
+            事件类型
+            - BOOKING: 用户预约的课程 (学员视角)
+            - TEACHING: 教练授课的课程 (教练视角)
+          enum: [BOOKING, TEACHING]
+          example: "BOOKING"
+        orderId:
+          type: string
+          format: uuid
+          description: 订单ID (type=BOOKING时返回)
+          example: "o1r2d3e4-5678-90ab-cdef-1234567890ab"
+        scheduleId:
+          type: string
+          format: uuid
+          description: 时间片ID (type=TEACHING时返回)
+          example: "s1t2u3v4-5678-90ab-cdef-1234567890ab"
+        courseId:
+          type: string
+          format: uuid
+          description: 课程ID
+          example: "c7e8f9a0-1234-5678-90ab-cdef12345678"
+        courseTitle:
+          type: string
+          description: 课程标题
+          example: "私人健身训练 - 减脂塑形"
+        coachName:
+          type: string
+          description: 教练姓名 (type=BOOKING时返回)
+          example: "张教练"
+        studentCount:
+          type: integer
+          description: 学员人数 (type=TEACHING时返回)
+          example: 1
+        maxStudents:
+          type: integer
+          description: 最大学员数 (type=TEACHING时返回)
+          example: 1
+        startTime:
+          type: string
+          format: date-time
+          description: 开始时间
+          example: "2025-11-20T14:00:00.000Z"
+        endTime:
+          type: string
+          format: date-time
+          description: 结束时间
+          example: "2025-11-20T15:00:00.000Z"
+        location:
+          type: string
+          description: 上课地点
+          example: "北京市朝阳区某某健身房"
+        status:
+          type: string
+          description: 订单状态 (type=BOOKING时返回)
+          enum: [PENDING_PAYMENT, PAID, COMPLETED, CANCELLED, REFUNDED]
+          example: "PAID"

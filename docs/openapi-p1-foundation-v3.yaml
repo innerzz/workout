@@ -1,0 +1,1823 @@
+openapi: 3.0.3
+info:
+  title: 健身APP - V1.0 新地基 (M1-M4) API Contract
+  description: |
+    V1.0 新地基模块的完整后端API规范文档。
+
+    **版本**: P1 Foundation V3 (最终冻结版)
+    **变更日期**: 2025-11-16
+    **基线**: 100% 基于 P0.5 规范
+    **IM厂商**: 融云 (RongCloud)
+
+    ## 🔥 V3 变更记录 (S0.P14 紧急修复)
+
+    ### 1. [M4] IM客户端接口新增 (S0阻塞解除)
+    - ✅ GET /api/v1/im/conversations - 获取会话列表
+    - ✅ GET /api/v1/im/messages - 获取历史消息
+    - ✅ 架构说明: **拉取用REST, 发送用SDK**
+
+    ### 2. [通用] ErrorResponse规范修复 (S0回归解除)
+    - ✅ 恢复P0.5完整字段: code, errorCode, message, error, path, method, requestId, timestamp
+
+    ### 3. [M3] LBS字段统一 (前端协同)
+    - ✅ lon → lng (统一为前端原型命名)
+    - ✅ sort枚举明确: distance:asc, distance:desc, rating:desc
+
+    ## 📐 架构原则
+
+    ### 核心技术栈
+    - **M1 (角色)**: NestJS RBAC + 融云 IM SDK - 教练认证与IM账户同步
+    - **M2 (UGC)**: 阿里云 OSS + 媒体处理 (MPS) - 视频/图文存储与转码
+    - **M3 (LBS)**: Elasticsearch - 附近的人/帖/课 (Geo-query)
+    - **M4 (IM)**: 融云 SDK + Webhook - 防跳单、1v1聊天、群聊
+
+    ### 数据流向
+    - **PG存储真相**: 所有业务数据必须首先写入 PostgreSQL
+    - **ES驱动搜索**: 所有搜索和Feed流请求只查询 Elasticsearch
+    - **IM SDK托管聊天**: 所有聊天消息交给融云 SDK 处理
+
+    ### M4 架构决策 (V3明确)
+
+    **客户端IM使用模式**:
+    1. **拉取历史 (REST)**: 通过我们的后端API获取会话列表和历史消息
+       - GET /api/v1/im/conversations - 初始化聊天列表UI
+       - GET /api/v1/im/messages - 查看历史聊天记录
+
+    2. **发送消息 (SDK)**: 通过融云SDK直接发送
+       - RongIMLib.sendMessage() - 实时发送新消息
+       - 我们不提供 POST /api/v1/im/messages (非消息代理)
+
+    3. **接收消息 (SDK)**: 通过融云SDK监听
+       - RongIMLib.addEventListener('onReceived') - 实时接收新消息
+
+    **为什么这样设计?**
+    - 拉取历史: 需要分页、筛选、排序 → 适合REST API
+    - 实时通信: 需要低延迟、长连接 → 适合IM SDK
+
+    ## 🎯 本契约覆盖范围 (阶段 0: Week 1-2)
+
+    ### M1 - 角色认证模块
+    - 教练申请提交 (用户端)
+    - 教练申请审核 (管理员后台)
+    - 查询我的申请状态
+    - 人工审核通过后自动: 创建教练档案 + 同步ES + 同步融云
+
+    ### M3 - LBS搜索模块
+    - 附近的教练搜索 (基于经纬度 + 半径,支持分页排序)
+    - 附近的帖子搜索 (M2阶段使用,此处预留)
+
+    ### M4 - IM集成模块
+    - 获取融云IM Token (用户登录IM)
+    - 获取会话列表 (REST拉取)
+    - 获取历史消息 (REST拉取)
+    - 消息发送前回调 (防跳单关键词拦截)
+
+    ## 🔒 认证说明
+
+    大部分接口需要JWT Bearer Token认证 (继承自P0.5):
+    ```
+    Authorization: Bearer <your-jwt-token>
+    ```
+
+    **例外**:
+    - `/api/v1/hooks/im/*` 接口无需认证 (供融云服务器回调)
+
+    ## 📋 P0.5 规范遵循
+
+    1. ✅ 双Token机制: accessToken (2h) + refreshToken (7d)
+    2. ✅ 错误响应包含: code, errorCode, message, error, path, method, requestId, timestamp (V3修复)
+    3. ✅ 命名规范: camelCase (latitude, 不是 lat_long)
+    4. ✅ 扁平化DTO: 列表接口严禁N+1嵌套
+    5. ✅ areaCode: GB/T 2260 6位行政区划代码
+    6. ✅ LBS字段: lng (统一前端命名,V3修复)
+
+  version: 1.0.0-foundation-v3
+  contact:
+    name: 后端开发团队
+    email: backend@workout.com
+  license:
+    name: MIT
+    url: https://opensource.org/licenses/MIT
+
+servers:
+  - url: http://localhost:3000
+    description: 本地开发环境
+  - url: https://api.workout.com
+    description: 生产环境
+
+tags:
+  - name: M1-角色认证
+    description: 教练申请、审核、认证流程
+  - name: M3-LBS搜索
+    description: 基于地理位置的教练/帖子搜索
+  - name: M4-IM集成
+    description: 融云IM Token获取、会话列表、历史消息、回调
+
+paths:
+  # ==================== M1: 角色认证模块 ====================
+
+  /api/v1/coach-applications:
+    post:
+      tags:
+        - M1-角色认证
+      summary: 提交教练认证申请
+      description: |
+        用户提交教练认证申请。
+
+        **业务流程**:
+        1. 普通用户上传资质照片到OSS (通过 M2 的 STS接口)
+        2. 提交申请,包含真实姓名、资质URLs、经纬度
+        3. 申请进入待审核状态 (status: pending)
+
+        **SOP参考**: M1-M4-SOP.md - SOP 3.1, SOP 3.2
+      operationId: createCoachApplication
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateCoachApplicationDto'
+            examples:
+              基础申请:
+                summary: 私教教练申请示例
+                value:
+                  realName: "张伟"
+                  certUrls:
+                    - "https://oss.workout.com/certs/cert-fitness-trainer-001.jpg"
+                    - "https://oss.workout.com/certs/cert-nutrition-002.jpg"
+                  bio: "5年健身教练经验,擅长力量训练和饮食指导"
+                  location:
+                    lat: 39.9042
+                    lng: 116.4074
+                  areaCode: "110101"
+      responses:
+        '201':
+          description: 申请提交成功
+          headers:
+            X-Request-Id:
+              $ref: '#/components/headers/X-Request-Id'
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/SuccessResponse'
+                  - type: object
+                    properties:
+                      data:
+                        type: object
+                        required:
+                          - id
+                          - userId
+                          - status
+                          - createdAt
+                        properties:
+                          id:
+                            type: string
+                            format: uuid
+                          userId:
+                            type: string
+                            format: uuid
+                          status:
+                            type: string
+                            enum: [pending, approved, rejected]
+                          createdAt:
+                            type: string
+                            format: date-time
+              example:
+                code: 201
+                message: "success"
+                data:
+                  id: "550e8400-e29b-41d4-a716-446655440000"
+                  userId: "660e8400-e29b-41d4-a716-446655440001"
+                  status: "pending"
+                  createdAt: "2025-11-16T10:30:00Z"
+                timestamp: "2025-11-16T10:30:00Z"
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '409':
+          description: 重复申请
+          headers:
+            X-Request-Id:
+              $ref: '#/components/headers/X-Request-Id'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                code: 409
+                errorCode: "DUPLICATE_APPLICATION"
+                message: "您已提交过教练申请,请勿重复提交"
+                error: "ConflictException"
+                path: "/api/v1/coach-applications"
+                method: "POST"
+                requestId: "req-abc-123"
+                timestamp: "2025-11-16T10:30:00Z"
+
+    get:
+      tags:
+        - M1-角色认证
+      summary: 查询教练申请列表 (管理员)
+      description: |
+        管理员后台拉取教练申请列表。
+
+        **权限要求**: ADMIN角色
+        **SOP参考**: M1-M4-SOP.md - SOP 3.2
+      operationId: listCoachApplications
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: status
+          in: query
+          description: 申请状态筛选
+          required: false
+          schema:
+            type: string
+            enum: [pending, approved, rejected]
+            default: pending
+        - name: page
+          in: query
+          description: 页码 (从1开始)
+          schema:
+            type: integer
+            minimum: 1
+            default: 1
+        - name: limit
+          in: query
+          description: 每页数量
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 100
+            default: 20
+      responses:
+        '200':
+          description: 成功返回申请列表
+          headers:
+            X-Request-Id:
+              $ref: '#/components/headers/X-Request-Id'
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/SuccessResponse'
+                  - type: object
+                    properties:
+                      data:
+                        type: object
+                        required:
+                          - items
+                          - total
+                          - page
+                          - limit
+                        properties:
+                          items:
+                            type: array
+                            items:
+                              $ref: '#/components/schemas/CoachApplicationSummary'
+                          total:
+                            type: integer
+                          page:
+                            type: integer
+                          limit:
+                            type: integer
+              example:
+                code: 200
+                message: "success"
+                data:
+                  items:
+                    - id: "550e8400-e29b-41d4-a716-446655440000"
+                      userId: "660e8400-e29b-41d4-a716-446655440001"
+                      realName: "张伟"
+                      status: "pending"
+                      createdAt: "2025-11-16T10:30:00Z"
+                  total: 1
+                  page: 1
+                  limit: 20
+                timestamp: "2025-11-16T10:30:00Z"
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+
+  /api/v1/coach-applications/my:
+    get:
+      tags:
+        - M1-角色认证
+      summary: 查询我的教练申请状态
+      description: |
+        用户查询自己提交的教练申请状态。
+
+        **业务场景**:
+        - 用户提交申请后,可随时查询审核进度
+        - 如被拒绝,可查看拒绝理由
+
+        **返回规则**:
+        - 如用户从未申请过,返回404
+        - 如有多次申请,返回最新一次
+      operationId: getMyCoachApplication
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: 成功返回我的申请
+          headers:
+            X-Request-Id:
+              $ref: '#/components/headers/X-Request-Id'
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/SuccessResponse'
+                  - type: object
+                    properties:
+                      data:
+                        $ref: '#/components/schemas/CoachApplicationDetail'
+              example:
+                code: 200
+                message: "success"
+                data:
+                  id: "550e8400-e29b-41d4-a716-446655440000"
+                  userId: "660e8400-e29b-41d4-a716-446655440001"
+                  realName: "张伟"
+                  certUrls:
+                    - "https://oss.workout.com/certs/cert-001.jpg"
+                  bio: "5年健身教练经验"
+                  status: "pending"
+                  createdAt: "2025-11-16T10:30:00Z"
+                  updatedAt: "2025-11-16T10:30:00Z"
+                timestamp: "2025-11-16T10:30:00Z"
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          description: 未找到申请记录
+          headers:
+            X-Request-Id:
+              $ref: '#/components/headers/X-Request-Id'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                code: 404
+                errorCode: "APPLICATION_NOT_FOUND"
+                message: "您还未提交过教练申请"
+                error: "NotFoundException"
+                path: "/api/v1/coach-applications/my"
+                method: "GET"
+                requestId: "req-abc-131"
+                timestamp: "2025-11-16T12:00:00Z"
+
+  /api/v1/admin/coach-applications/{id}/approve:
+    post:
+      tags:
+        - M1-角色认证
+      summary: 批准教练申请
+      description: |
+        管理员批准教练申请。
+
+        **自动化流程** (SOP 3.3):
+        1. 更新申请状态为 approved
+        2. 创建 CoachProfile (包含经纬度)
+        3. 更新用户角色为 COACH
+        4. 同步到融云 SDK (注册教练IM账户)
+        5. 同步到 Elasticsearch (写入 coaches 索引)
+
+        **权限要求**: ADMIN角色
+        **SOP参考**: M1-M4-SOP.md - SOP 3.3
+      operationId: approveCoachApplication
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          description: 申请ID
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '200':
+          description: 批准成功,返回教练档案
+          headers:
+            X-Request-Id:
+              $ref: '#/components/headers/X-Request-Id'
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/SuccessResponse'
+                  - type: object
+                    properties:
+                      data:
+                        $ref: '#/components/schemas/CoachProfile'
+              example:
+                code: 200
+                message: "success"
+                data:
+                  id: "770e8400-e29b-41d4-a716-446655440002"
+                  userId: "660e8400-e29b-41d4-a716-446655440001"
+                  realName: "张伟"
+                  bio: "5年健身教练经验"
+                  areaCode: "110101"
+                  latitude: 39.9042
+                  longitude: 116.4074
+                  rating: 0
+                  reviewCount: 0
+                  isVerified: true
+                  createdAt: "2025-11-16T11:00:00Z"
+                timestamp: "2025-11-16T11:00:00Z"
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          description: 申请不存在
+          headers:
+            X-Request-Id:
+              $ref: '#/components/headers/X-Request-Id'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                code: 404
+                errorCode: "APPLICATION_NOT_FOUND"
+                message: "申请不存在"
+                error: "NotFoundException"
+                path: "/api/v1/admin/coach-applications/550e8400/approve"
+                method: "POST"
+                requestId: "req-abc-124"
+                timestamp: "2025-11-16T11:00:00Z"
+        '409':
+          description: 申请已处理
+          headers:
+            X-Request-Id:
+              $ref: '#/components/headers/X-Request-Id'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                code: 409
+                errorCode: "APPLICATION_ALREADY_PROCESSED"
+                message: "该申请已被处理,无法重复批准"
+                error: "ConflictException"
+                path: "/api/v1/admin/coach-applications/550e8400/approve"
+                method: "POST"
+                requestId: "req-abc-125"
+                timestamp: "2025-11-16T11:00:00Z"
+
+  /api/v1/admin/coach-applications/{id}/reject:
+    post:
+      tags:
+        - M1-角色认证
+      summary: 拒绝教练申请
+      description: |
+        管理员拒绝教练申请。
+
+        **权限要求**: ADMIN角色
+      operationId: rejectCoachApplication
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          description: 申请ID
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+                - reason
+              properties:
+                reason:
+                  type: string
+                  description: 拒绝理由
+                  minLength: 5
+                  maxLength: 200
+            example:
+              reason: "资质证书不符合要求,请重新上传国家认证的健身教练证书"
+      responses:
+        '200':
+          description: 拒绝成功
+          headers:
+            X-Request-Id:
+              $ref: '#/components/headers/X-Request-Id'
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/SuccessResponse'
+                  - type: object
+                    properties:
+                      data:
+                        type: object
+                        required:
+                          - id
+                          - status
+                          - rejectedReason
+                        properties:
+                          id:
+                            type: string
+                            format: uuid
+                          status:
+                            type: string
+                            enum: [rejected]
+                          rejectedReason:
+                            type: string
+              example:
+                code: 200
+                message: "success"
+                data:
+                  id: "550e8400-e29b-41d4-a716-446655440000"
+                  status: "rejected"
+                  rejectedReason: "资质证书不符合要求"
+                timestamp: "2025-11-16T11:00:00Z"
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          description: 申请不存在
+          headers:
+            X-Request-Id:
+              $ref: '#/components/headers/X-Request-Id'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                code: 404
+                errorCode: "APPLICATION_NOT_FOUND"
+                message: "申请不存在"
+                error: "NotFoundException"
+                path: "/api/v1/admin/coach-applications/550e8400/reject"
+                method: "POST"
+                requestId: "req-abc-126"
+                timestamp: "2025-11-16T11:00:00Z"
+
+  # ==================== M3: LBS搜索模块 ====================
+
+  /api/v1/search/coaches/nearby:
+    get:
+      tags:
+        - M3-LBS搜索
+      summary: 搜索附近的教练
+      description: |
+        基于用户当前经纬度搜索附近的认证教练。
+
+        **数据源**: Elasticsearch (coaches 索引)
+        **查询类型**: geo_distance query
+        **SOP参考**: M1-M4-SOP.md - SOP 1.5
+
+        **V3更新**: 支持分页和多种排序方式
+        - 分页: page + limit
+        - 排序: sort (distance:asc/distance:desc/rating:desc)
+
+        **注意**: 此接口只查询ES,不查询PostgreSQL
+      operationId: searchNearbyCoaches
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: lat
+          in: query
+          required: true
+          description: 用户当前纬度
+          schema:
+            type: number
+            format: double
+            minimum: -90
+            maximum: 90
+          example: 39.9042
+        - name: lng
+          in: query
+          required: true
+          description: 用户当前经度 (V3统一为lng)
+          schema:
+            type: number
+            format: double
+            minimum: -180
+            maximum: 180
+          example: 116.4074
+        - name: radius
+          in: query
+          required: false
+          description: 搜索半径 (单位: 公里)
+          schema:
+            type: number
+            format: double
+            minimum: 0.1
+            maximum: 50
+            default: 5
+          example: 10
+        - name: page
+          in: query
+          description: 页码 (从1开始)
+          schema:
+            type: integer
+            minimum: 1
+            default: 1
+        - name: limit
+          in: query
+          description: 每页数量
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 50
+            default: 20
+        - name: sort
+          in: query
+          description: |
+            排序方式 (V3明确枚举)
+            - distance:asc: 距离升序 (由近到远)
+            - distance:desc: 距离降序 (由远到近)
+            - rating:desc: 评分降序 (高分优先)
+          schema:
+            type: string
+            enum:
+              - distance:asc
+              - distance:desc
+              - rating:desc
+            default: distance:asc
+          example: distance:asc
+      responses:
+        '200':
+          description: 成功返回附近教练列表
+          headers:
+            X-Request-Id:
+              $ref: '#/components/headers/X-Request-Id'
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/SuccessResponse'
+                  - type: object
+                    properties:
+                      data:
+                        type: object
+                        required:
+                          - items
+                          - total
+                          - page
+                          - limit
+                        properties:
+                          items:
+                            type: array
+                            items:
+                              $ref: '#/components/schemas/CoachNearbySummary'
+                          total:
+                            type: integer
+                          page:
+                            type: integer
+                          limit:
+                            type: integer
+              example:
+                code: 200
+                message: "success"
+                data:
+                  items:
+                    - id: "770e8400-e29b-41d4-a716-446655440002"
+                      realName: "张伟"
+                      bio: "5年健身教练经验"
+                      rating: 4.8
+                      reviewCount: 128
+                      distance: 2.3
+                      areaCode: "110101"
+                    - id: "880e8400-e29b-41d4-a716-446655440003"
+                      realName: "李娜"
+                      bio: "瑜伽导师,普拉提认证"
+                      rating: 4.9
+                      reviewCount: 256
+                      distance: 4.7
+                      areaCode: "110105"
+                  total: 2
+                  page: 1
+                  limit: 20
+                timestamp: "2025-11-16T12:00:00Z"
+        '400':
+          description: 参数错误
+          headers:
+            X-Request-Id:
+              $ref: '#/components/headers/X-Request-Id'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              examples:
+                无效经纬度:
+                  value:
+                    code: 400
+                    errorCode: "INVALID_COORDINATES"
+                    message: "经纬度参数无效,lat必须在-90到90之间,lng必须在-180到180之间"
+                    error: "BadRequestException"
+                    path: "/api/v1/search/coaches/nearby"
+                    method: "GET"
+                    requestId: "req-abc-127"
+                    timestamp: "2025-11-16T12:00:00Z"
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+
+  /api/v1/search/posts/nearby:
+    get:
+      tags:
+        - M3-LBS搜索
+      summary: 搜索附近的帖子 (M2阶段实现)
+      description: |
+        基于用户当前经纬度搜索附近的UGC帖子。
+
+        **数据源**: Elasticsearch (posts 索引)
+        **查询类型**: geo_distance query
+        **SOP参考**: M1-M4-SOP.md - SOP 1.5
+
+        **V3更新**: 支持分页和排序
+
+        **注意**:
+        - 此接口为M2 UGC模块预留
+        - 数据同步逻辑在 M2 SOP 4.3 中实现
+      operationId: searchNearbyPosts
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: lat
+          in: query
+          required: true
+          description: 用户当前纬度
+          schema:
+            type: number
+            format: double
+            minimum: -90
+            maximum: 90
+        - name: lng
+          in: query
+          required: true
+          description: 用户当前经度 (V3统一为lng)
+          schema:
+            type: number
+            format: double
+            minimum: -180
+            maximum: 180
+        - name: radius
+          in: query
+          required: false
+          description: 搜索半径 (单位: 公里)
+          schema:
+            type: number
+            format: double
+            minimum: 0.1
+            maximum: 50
+            default: 5
+        - name: page
+          in: query
+          description: 页码 (从1开始)
+          schema:
+            type: integer
+            minimum: 1
+            default: 1
+        - name: limit
+          in: query
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 50
+            default: 20
+        - name: sort
+          in: query
+          description: 排序方式
+          schema:
+            type: string
+            enum:
+              - distance:asc
+              - createdAt:desc
+            default: distance:asc
+      responses:
+        '200':
+          description: 成功返回附近帖子列表
+          headers:
+            X-Request-Id:
+              $ref: '#/components/headers/X-Request-Id'
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/SuccessResponse'
+                  - type: object
+                    properties:
+                      data:
+                        type: object
+                        required:
+                          - items
+                          - total
+                          - page
+                          - limit
+                        properties:
+                          items:
+                            type: array
+                            items:
+                              $ref: '#/components/schemas/PostNearbySummary'
+                          total:
+                            type: integer
+                          page:
+                            type: integer
+                          limit:
+                            type: integer
+              example:
+                code: 200
+                message: "success"
+                data:
+                  items:
+                    - id: "990e8400-e29b-41d4-a716-446655440004"
+                      text: "今天练腿日,深蹲5组x12次"
+                      authorName: "张伟"
+                      mediaCount: 3
+                      likeCount: 89
+                      distance: 1.2
+                      createdAt: "2025-11-16T08:30:00Z"
+                  total: 1
+                  page: 1
+                  limit: 20
+                timestamp: "2025-11-16T12:00:00Z"
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+
+  # ==================== M4: IM集成模块 ====================
+
+  /api/v1/im/token:
+    get:
+      tags:
+        - M4-IM集成
+      summary: 获取融云IM Token
+      description: |
+        用户获取融云IM Token,用于登录融云IM SDK。
+
+        **融云Token机制**:
+        1. 客户端调用此接口获取融云Token
+        2. 使用Token调用融云SDK的 `connect()` 方法
+        3. Token有效期由融云服务端控制
+
+        **后端逻辑**:
+        1. 验证用户JWT
+        2. 调用融云Server API注册/获取用户Token
+        3. 返回融云格式的Token响应
+
+        **融云文档**: https://docs.rongcloud.cn/im/server/server/user/register
+      operationId: getRongCloudToken
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: 成功获取融云Token
+          headers:
+            X-Request-Id:
+              $ref: '#/components/headers/X-Request-Id'
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/SuccessResponse'
+                  - type: object
+                    properties:
+                      data:
+                        $ref: '#/components/schemas/RongCloudTokenData'
+              example:
+                code: 200
+                message: "success"
+                data:
+                  userId: "660e8400-e29b-41d4-a716-446655440001"
+                  token: "YlNxMjIwMTUwNTI4QGNvbS5yb25nLnJvbmdj+4gtImlzc3VlciI6InJvbmdDbG91ZCIsInR5cCI6IkpXVCJ9"
+                  rongCloudCode: 200
+                timestamp: "2025-11-16T12:00:00Z"
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '500':
+          description: 融云服务异常
+          headers:
+            X-Request-Id:
+              $ref: '#/components/headers/X-Request-Id'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                code: 500
+                errorCode: "IM_USER_REG_FAILED"
+                message: "融云用户注册失败,请稍后重试"
+                error: "InternalServerErrorException"
+                path: "/api/v1/im/token"
+                method: "GET"
+                requestId: "req-abc-132"
+                timestamp: "2025-11-16T12:00:00Z"
+
+  /api/v1/im/conversations:
+    get:
+      tags:
+        - M4-IM集成
+      summary: 获取会话列表 (S0.P14新增)
+      description: |
+        获取当前用户的IM会话列表,用于初始化聊天列表UI。
+
+        **架构说明** (V3核心):
+        - 此接口用于**拉取历史会话**,不是实时通信
+        - 实时接收新消息请使用融云SDK: `RongIMLib.addEventListener('onReceived')`
+        - 实时发送消息请使用融云SDK: `RongIMLib.sendMessage()`
+
+        **数据来源**:
+        我们的后端会从融云Server API同步会话数据,并存储到PostgreSQL
+
+        **为什么需要这个接口?**
+        - 支持分页: 用户可能有数百个会话,SDK一次性加载慢
+        - 支持筛选: 可以按未读、时间等条件筛选
+        - 支持搜索: 可以搜索会话名称、最后消息内容
+
+        **使用场景**:
+        - 用户打开聊天Tab时,初始化会话列表
+        - 下拉刷新会话列表
+        - 搜索历史会话
+      operationId: getIMConversations
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: page
+          in: query
+          description: 页码 (从1开始)
+          schema:
+            type: integer
+            minimum: 1
+            default: 1
+        - name: limit
+          in: query
+          description: 每页数量
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 100
+            default: 20
+      responses:
+        '200':
+          description: 成功返回会话列表
+          headers:
+            X-Request-Id:
+              $ref: '#/components/headers/X-Request-Id'
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/SuccessResponse'
+                  - type: object
+                    properties:
+                      data:
+                        type: object
+                        required:
+                          - items
+                          - total
+                          - page
+                          - limit
+                        properties:
+                          items:
+                            type: array
+                            items:
+                              $ref: '#/components/schemas/ConversationSummary'
+                          total:
+                            type: integer
+                          page:
+                            type: integer
+                          limit:
+                            type: integer
+              example:
+                code: 200
+                message: "success"
+                data:
+                  items:
+                    - conversationId: "conv_001"
+                      targetId: "user_770e8400"
+                      targetName: "张伟"
+                      targetAvatar: "https://oss.workout.com/avatars/001.jpg"
+                      conversationType: "person"
+                      lastMessage:
+                        text: "明天上午10点,健身房见"
+                        sendTime: "2025-11-16T09:30:00Z"
+                      unreadCount: 2
+                      updatedAt: "2025-11-16T09:30:00Z"
+                  total: 1
+                  page: 1
+                  limit: 20
+                timestamp: "2025-11-16T12:00:00Z"
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+
+  /api/v1/im/messages:
+    get:
+      tags:
+        - M4-IM集成
+      summary: 获取历史消息 (S0.P14新增)
+      description: |
+        获取指定会话的历史消息记录。
+
+        **架构说明** (V3核心):
+        - 此接口用于**拉取历史消息**,不是实时通信
+        - 实时接收新消息请使用融云SDK: `RongIMLib.addEventListener('onReceived')`
+        - 实时发送消息请使用融云SDK: `RongIMLib.sendMessage()`
+
+        **为什么没有 POST /api/v1/im/messages?**
+        我们不是消息代理!发送消息必须通过融云SDK直接发送,原因:
+        1. 低延迟: SDK直接连接融云服务器,无需经过我们的后端
+        2. 可靠性: 融云SDK有消息重发、确认机制
+        3. 实时性: WebSocket长连接,不是HTTP轮询
+
+        **数据来源**:
+        我们的后端会从融云Server API同步消息数据,并存储到PostgreSQL
+
+        **使用场景**:
+        - 用户进入聊天会话时,加载历史消息
+        - 上拉加载更多历史消息
+        - 搜索历史消息内容
+      operationId: getIMMessages
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: conversationId
+          in: query
+          required: true
+          description: 会话ID
+          schema:
+            type: string
+          example: "conv_001"
+        - name: page
+          in: query
+          description: 页码 (从1开始)
+          schema:
+            type: integer
+            minimum: 1
+            default: 1
+        - name: limit
+          in: query
+          description: 每页数量
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 100
+            default: 50
+      responses:
+        '200':
+          description: 成功返回历史消息列表
+          headers:
+            X-Request-Id:
+              $ref: '#/components/headers/X-Request-Id'
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/SuccessResponse'
+                  - type: object
+                    properties:
+                      data:
+                        type: object
+                        required:
+                          - items
+                          - total
+                          - page
+                          - limit
+                        properties:
+                          items:
+                            type: array
+                            items:
+                              $ref: '#/components/schemas/MessageDto'
+                          total:
+                            type: integer
+                          page:
+                            type: integer
+                          limit:
+                            type: integer
+              example:
+                code: 200
+                message: "success"
+                data:
+                  items:
+                    - messageId: "msg_001"
+                      conversationId: "conv_001"
+                      senderId: "user_660e8400"
+                      senderName: "李娜"
+                      messageType: "text"
+                      content:
+                        text: "明天上午10点,健身房见"
+                      sendTime: "2025-11-16T09:30:00Z"
+                      status: "sent"
+                  total: 1
+                  page: 1
+                  limit: 50
+                timestamp: "2025-11-16T12:00:00Z"
+        '400':
+          description: 参数错误
+          headers:
+            X-Request-Id:
+              $ref: '#/components/headers/X-Request-Id'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                code: 400
+                errorCode: "MISSING_CONVERSATION_ID"
+                message: "缺少必需参数: conversationId"
+                error: "BadRequestException"
+                path: "/api/v1/im/messages"
+                method: "GET"
+                requestId: "req-abc-133"
+                timestamp: "2025-11-16T12:00:00Z"
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          description: 会话不存在
+          headers:
+            X-Request-Id:
+              $ref: '#/components/headers/X-Request-Id'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                code: 404
+                errorCode: "CONVERSATION_NOT_FOUND"
+                message: "会话不存在"
+                error: "NotFoundException"
+                path: "/api/v1/im/messages"
+                method: "GET"
+                requestId: "req-abc-134"
+                timestamp: "2025-11-16T12:00:00Z"
+
+  /api/v1/hooks/im/before-send:
+    post:
+      tags:
+        - M4-IM集成
+      summary: 融云消息发送前回调 (防跳单)
+      description: |
+        融云服务器在消息发送前调用此接口进行内容审核。
+
+        **核心功能**: 拦截包含"微信"、"手机号"、"转账"等跳单关键词的消息
+
+        **SOP参考**: M1-M4-SOP.md - SOP 2.1, SOP 2.3
+
+        **融云回调机制**:
+        1. 用户A发送消息给用户B
+        2. 融云服务器调用我们的Webhook (此接口)
+        3. 我们返回 `{"action": "allow"}` 放行,或 `{"action": "block"}` 拦截
+        4. 融云根据响应决定是否投递消息
+
+        **融云文档**: https://docs.rongcloud.cn/im/server/callback/message
+
+        **关键特性**:
+        - 此接口无需JWT认证 (security: [])
+        - 供融云服务器调用 (非客户端)
+        - 请求/响应格式必须100%匹配融云文档
+
+        **回调配置**:
+        需在融云开发者平台配置此URL:
+        https://api.workout.com/api/v1/hooks/im/before-send
+      operationId: rongCloudBeforeSendHook
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RongCloudHookPayload'
+            example:
+              fromUserId: "user_660e8400"
+              toUserId: "user_770e8400"
+              objectName: "RC:TxtMsg"
+              content:
+                content: "你好,加我微信聊吧 wx123456"
+                extra: ""
+              channelType: "person"
+              msgTimestamp: 1700123456789
+      responses:
+        '200':
+          description: 回调处理成功
+          headers:
+            X-Request-Id:
+              $ref: '#/components/headers/X-Request-Id'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RongCloudHookResponse'
+              examples:
+                拦截消息:
+                  summary: 检测到跳单关键词,拦截消息
+                  value:
+                    action: "block"
+                    message: "消息已拦截,请遵守平台规范,禁止私下交易"
+                放行消息:
+                  summary: 未检测到敏感词,放行消息
+                  value:
+                    action: "allow"
+
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+      description: |
+        JWT Bearer Token认证 (继承自P0.5)
+        格式: Authorization: Bearer <token>
+
+  headers:
+    X-Request-Id:
+      schema:
+        type: string
+        format: uuid
+      description: 请求追踪ID,用于日志关联和问题排查
+
+  responses:
+    BadRequest:
+      description: 请求参数错误
+      headers:
+        X-Request-Id:
+          $ref: '#/components/headers/X-Request-Id'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+          example:
+            code: 400
+            errorCode: "VALIDATION_ERROR"
+            message: "请求参数验证失败"
+            error: "BadRequestException"
+            path: "/api/v1/example"
+            method: "POST"
+            requestId: "req-abc-128"
+            timestamp: "2025-11-16T12:00:00Z"
+
+    Unauthorized:
+      description: 未认证或token无效
+      headers:
+        X-Request-Id:
+          $ref: '#/components/headers/X-Request-Id'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+          example:
+            code: 401
+            errorCode: "UNAUTHORIZED"
+            message: "未提供有效的JWT token"
+            error: "UnauthorizedException"
+            path: "/api/v1/example"
+            method: "GET"
+            requestId: "req-abc-129"
+            timestamp: "2025-11-16T12:00:00Z"
+
+    Forbidden:
+      description: 无权限访问
+      headers:
+        X-Request-Id:
+          $ref: '#/components/headers/X-Request-Id'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+          example:
+            code: 403
+            errorCode: "FORBIDDEN"
+            message: "需要ADMIN角色权限"
+            error: "ForbiddenException"
+            path: "/api/v1/admin/example"
+            method: "POST"
+            requestId: "req-abc-130"
+            timestamp: "2025-11-16T12:00:00Z"
+
+  schemas:
+    # ==================== 通用 Schemas (继承P0.5) ====================
+
+    SuccessResponse:
+      type: object
+      description: 成功响应基础结构 (继承自P0.5)
+      required:
+        - code
+        - message
+        - timestamp
+      properties:
+        code:
+          type: integer
+          description: HTTP状态码
+          example: 200
+        message:
+          type: string
+          description: 响应消息
+          example: "success"
+        timestamp:
+          type: string
+          format: date-time
+          description: 响应时间戳
+          example: "2025-11-16T12:00:00Z"
+
+    ErrorResponse:
+      type: object
+      description: |
+        错误响应统一格式 (继承自P0.5,V3修复完整字段)
+
+        **S0.P14修复**: 恢复所有P0.5字段,包括 code, error, path, method
+      required:
+        - code
+        - errorCode
+        - message
+        - error
+        - path
+        - method
+        - requestId
+        - timestamp
+      properties:
+        code:
+          type: integer
+          description: HTTP状态码
+          example: 400
+        errorCode:
+          type: string
+          description: |
+            机器可读错误码,用于客户端错误处理逻辑
+
+            **M1错误码**:
+            - DUPLICATE_APPLICATION: 重复申请
+            - APPLICATION_NOT_FOUND: 申请不存在
+            - APPLICATION_ALREADY_PROCESSED: 申请已处理
+
+            **M3错误码**:
+            - INVALID_COORDINATES: 无效的经纬度
+
+            **M4错误码**:
+            - IM_USER_REG_FAILED: 融云用户注册失败
+            - MISSING_CONVERSATION_ID: 缺少会话ID参数
+            - CONVERSATION_NOT_FOUND: 会话不存在
+
+            **通用错误码** (继承P0.5):
+            - VALIDATION_ERROR: 参数验证失败
+            - UNAUTHORIZED: 未认证
+            - FORBIDDEN: 无权限
+          example: "VALIDATION_ERROR"
+        message:
+          type: string
+          description: 人类可读的错误描述
+          example: "请求参数验证失败"
+        error:
+          type: string
+          description: |
+            HTTP错误类型 (P0.5规范,V3修复)
+            对应NestJS的异常类名
+          example: "BadRequestException"
+        path:
+          type: string
+          description: 请求路径 (P0.5规范,V3修复)
+          example: "/api/v1/example"
+        method:
+          type: string
+          description: 请求方法 (P0.5规范,V3修复)
+          enum: [GET, POST, PATCH, PUT, DELETE]
+          example: "POST"
+        requestId:
+          type: string
+          format: uuid
+          description: 请求追踪ID (继承自P0.5)
+          example: "req-abc-123"
+        timestamp:
+          type: string
+          format: date-time
+          description: 错误发生时间
+          example: "2025-11-16T12:00:00Z"
+
+    # ==================== M1 Schemas ====================
+
+    CreateCoachApplicationDto:
+      type: object
+      required:
+        - realName
+        - certUrls
+        - bio
+        - location
+        - areaCode
+      properties:
+        realName:
+          type: string
+          description: 真实姓名
+          minLength: 2
+          maxLength: 20
+          example: "张伟"
+        certUrls:
+          type: array
+          description: 资质证书图片URLs (已通过M2 STS接口上传到OSS)
+          items:
+            type: string
+            format: uri
+          minItems: 1
+          maxItems: 5
+          example:
+            - "https://oss.workout.com/certs/cert-001.jpg"
+        bio:
+          type: string
+          description: 个人简介
+          minLength: 10
+          maxLength: 500
+          example: "5年健身教练经验,擅长力量训练"
+        location:
+          type: object
+          description: 教练常驻地理位置 (M3 LBS必需,V3统一为lng)
+          required:
+            - lat
+            - lng
+          properties:
+            lat:
+              type: number
+              format: double
+              description: 纬度
+              minimum: -90
+              maximum: 90
+              example: 39.9042
+            lng:
+              type: number
+              format: double
+              description: 经度 (V3统一为lng)
+              minimum: -180
+              maximum: 180
+              example: 116.4074
+        areaCode:
+          type: string
+          description: GB/T 2260 行政区划代码 (6位)
+          pattern: '^\d{6}$'
+          example: "110101"
+
+    CoachApplicationSummary:
+      type: object
+      description: 教练申请列表项 (扁平化DTO,符合P0.5规范)
+      required:
+        - id
+        - userId
+        - realName
+        - status
+        - createdAt
+      properties:
+        id:
+          type: string
+          format: uuid
+        userId:
+          type: string
+          format: uuid
+        realName:
+          type: string
+        status:
+          type: string
+          enum: [pending, approved, rejected]
+        createdAt:
+          type: string
+          format: date-time
+
+    CoachApplicationDetail:
+      type: object
+      description: 教练申请详情 (用于 GET /my)
+      required:
+        - id
+        - userId
+        - realName
+        - certUrls
+        - bio
+        - status
+        - createdAt
+        - updatedAt
+      properties:
+        id:
+          type: string
+          format: uuid
+        userId:
+          type: string
+          format: uuid
+        realName:
+          type: string
+        certUrls:
+          type: array
+          items:
+            type: string
+            format: uri
+        bio:
+          type: string
+        status:
+          type: string
+          enum: [pending, approved, rejected]
+        rejectedReason:
+          type: string
+          description: 拒绝理由 (仅当status=rejected时存在)
+        createdAt:
+          type: string
+          format: date-time
+        updatedAt:
+          type: string
+          format: date-time
+
+    CoachProfile:
+      type: object
+      description: 教练档案 (审核通过后创建)
+      required:
+        - id
+        - userId
+        - realName
+        - bio
+        - areaCode
+        - latitude
+        - longitude
+        - rating
+        - reviewCount
+        - isVerified
+        - createdAt
+      properties:
+        id:
+          type: string
+          format: uuid
+        userId:
+          type: string
+          format: uuid
+        realName:
+          type: string
+        bio:
+          type: string
+        areaCode:
+          type: string
+          pattern: '^\d{6}$'
+        latitude:
+          type: number
+          format: double
+          description: 纬度 (M3 LBS)
+        longitude:
+          type: number
+          format: double
+          description: 经度 (M3 LBS,内部存储仍用longitude)
+        rating:
+          type: number
+          format: double
+          minimum: 0
+          maximum: 5
+        reviewCount:
+          type: integer
+          minimum: 0
+        isVerified:
+          type: boolean
+          default: true
+        createdAt:
+          type: string
+          format: date-time
+
+    # ==================== M3 Schemas ====================
+
+    CoachNearbySummary:
+      type: object
+      description: 附近教练列表项 (扁平化DTO,符合P0.5规范)
+      required:
+        - id
+        - realName
+        - bio
+        - rating
+        - reviewCount
+        - distance
+        - areaCode
+      properties:
+        id:
+          type: string
+          format: uuid
+        realName:
+          type: string
+        bio:
+          type: string
+        rating:
+          type: number
+          format: double
+          minimum: 0
+          maximum: 5
+        reviewCount:
+          type: integer
+          minimum: 0
+        distance:
+          type: number
+          format: double
+          description: 距离用户的距离 (单位: 公里)
+          example: 2.3
+        areaCode:
+          type: string
+          pattern: '^\d{6}$'
+
+    PostNearbySummary:
+      type: object
+      description: 附近帖子列表项 (M2阶段使用,此处预留)
+      required:
+        - id
+        - text
+        - authorName
+        - mediaCount
+        - likeCount
+        - distance
+        - createdAt
+      properties:
+        id:
+          type: string
+          format: uuid
+        text:
+          type: string
+        authorName:
+          type: string
+        mediaCount:
+          type: integer
+          minimum: 0
+        likeCount:
+          type: integer
+          minimum: 0
+        distance:
+          type: number
+          format: double
+        createdAt:
+          type: string
+          format: date-time
+
+    # ==================== M4 Schemas (融云格式 + V3新增) ====================
+
+    RongCloudTokenData:
+      type: object
+      description: 融云IM Token数据 (100%融云官方格式)
+      required:
+        - userId
+        - token
+        - rongCloudCode
+      properties:
+        userId:
+          type: string
+          description: 用户ID
+        token:
+          type: string
+          description: 融云IM Token
+        rongCloudCode:
+          type: integer
+          description: 融云返回码 (200=成功)
+          example: 200
+
+    ConversationSummary:
+      type: object
+      description: |
+        会话列表项 (S0.P14新增)
+
+        **使用场景**: 聊天Tab的会话列表UI
+      required:
+        - conversationId
+        - targetId
+        - targetName
+        - conversationType
+        - lastMessage
+        - unreadCount
+        - updatedAt
+      properties:
+        conversationId:
+          type: string
+          description: 会话唯一标识
+          example: "conv_001"
+        targetId:
+          type: string
+          description: 对方用户ID
+        targetName:
+          type: string
+          description: 对方用户名称
+        targetAvatar:
+          type: string
+          format: uri
+          description: 对方用户头像
+        conversationType:
+          type: string
+          description: 会话类型
+          enum: [person, group]
+        lastMessage:
+          type: object
+          description: 最后一条消息
+          required:
+            - text
+            - sendTime
+          properties:
+            text:
+              type: string
+              description: 消息文本
+            sendTime:
+              type: string
+              format: date-time
+        unreadCount:
+          type: integer
+          description: 未读消息数
+          minimum: 0
+        updatedAt:
+          type: string
+          format: date-time
+          description: 会话更新时间
+
+    MessageDto:
+      type: object
+      description: |
+        历史消息DTO (S0.P14新增)
+
+        **使用场景**: 聊天会话内的消息列表
+      required:
+        - messageId
+        - conversationId
+        - senderId
+        - senderName
+        - messageType
+        - content
+        - sendTime
+        - status
+      properties:
+        messageId:
+          type: string
+          description: 消息唯一标识
+        conversationId:
+          type: string
+          description: 所属会话ID
+        senderId:
+          type: string
+          description: 发送者用户ID
+        senderName:
+          type: string
+          description: 发送者姓名
+        messageType:
+          type: string
+          description: 消息类型
+          enum: [text, image, voice, video]
+        content:
+          type: object
+          description: 消息内容 (根据messageType不同而变化)
+          properties:
+            text:
+              type: string
+              description: 文本内容 (messageType=text时存在)
+            url:
+              type: string
+              format: uri
+              description: 媒体URL (messageType=image/voice/video时存在)
+        sendTime:
+          type: string
+          format: date-time
+          description: 发送时间
+        status:
+          type: string
+          description: 消息状态
+          enum: [sent, received, read]
+
+    RongCloudHookPayload:
+      type: object
+      description: |
+        融云消息发送前回调负载格式 (100%融云官方格式)
+
+        **融云文档**: https://docs.rongcloud.cn/im/server/callback/message
+      required:
+        - fromUserId
+        - toUserId
+        - objectName
+        - content
+        - channelType
+      properties:
+        fromUserId:
+          type: string
+        toUserId:
+          type: string
+        objectName:
+          type: string
+          description: 融云消息类型 (RC:TxtMsg=文本)
+        content:
+          type: object
+          properties:
+            content:
+              type: string
+            extra:
+              type: string
+        channelType:
+          type: string
+          enum: [person, group, system]
+        msgTimestamp:
+          type: integer
+          format: int64
+
+    RongCloudHookResponse:
+      type: object
+      description: 融云消息回调响应格式 (100%融云官方格式)
+      required:
+        - action
+      properties:
+        action:
+          type: string
+          enum: [allow, block]
+        message:
+          type: string
+          description: 拦截时的提示信息
